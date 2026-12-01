@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b1220">
+<title>Cruise</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#0b1220; --card:#131d33; --blue:#3b82f6; --text:#e8eefc; --dim:#8fa3c8; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, system-ui, sans-serif;
+         min-height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 18px 16px 10px; }
+  h1 { font-size: 22px; letter-spacing: .5px; }
+  h1 span { color: var(--blue); }
+  #status { color: var(--dim); font-size: 13px; padding: 0 16px 10px; }
+  #map { height: 42vh; margin: 0 12px; border-radius: 14px; z-index: 1; }
+  #nearby { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .card { background: var(--card); border-radius: 12px; padding: 12px 14px;
+          display: flex; align-items: center; gap: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .dot.user { background: #22c55e; } .dot.meet { background: #f59e0b; } .dot.spot { background: #3b82f6; }
+  .card .name { font-size: 15px; font-weight: 600; }
+  .card .meta { font-size: 12px; color: var(--dim); margin-top: 2px; }
+  .card .dist { margin-left: auto; font-size: 14px; color: var(--blue); font-weight: 600; white-space: nowrap; }
+  #go { margin: 6px 16px 20px; padding: 15px; border: 0; border-radius: 14px; background: var(--blue);
+        color: #fff; font-size: 17px; font-weight: 700; }
+  #go:disabled { opacity: .5; }
+  .empty { color: var(--dim); font-size: 14px; text-align: center; padding: 18px; }
+</style>
+</head>
+<body>
+<header><h1>CRUISE <span>· live</span></h1></header>
+<div id="status">Tap Start to share your location and see what's near you.</div>
+<div id="map"></div>
+<div id="nearby"></div>
+<button id="go">Start cruising</button>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ---- CONFIG: filled in at deploy time ----
+const SUPABASE_URL      = "https://qjtazjkyqeghiofzancv.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_Dg-fCBb-4cmgmaYeKDVehA_MdQkghe0";          // public anon key, safe in client code
+const RPC_FUNCTION      = "nearest3";
+const PARAM_USER = "my_id", PARAM_LAT = "my_lat", PARAM_LON = "my_lon";  // adjust to the live function's parameter names
+const TEST_USER_ID = "00000000-0000-0000-0000-000000000001";               // seed user until accounts exist
+const REFRESH_MS = 10000;
+
+const statusEl = document.getElementById("status");
+const nearbyEl = document.getElementById("nearby");
+const goBtn = document.getElementById("go");
+
+const map = L.map("map", { zoomControl: false }).setView([-27.68, 153.04], 13);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+let meMarker = null, pins = [];
+
+function fmtDist(m) {
+  m = Math.round(m);
+  return m < 1000 ? m + " m" : (m / 1000).toFixed(1) + " km";
+}
+
+async function fetchNearest(lat, lon) {
+  const body = {};
+  body[PARAM_USER] = TEST_USER_ID;
+  body[PARAM_LAT] = lat;
+  body[PARAM_LON] = lon;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${RPC_FUNCTION}`, {
+    method: "POST",
+    headers: {
+      "apikey": SUPABASE_ANON_KEY,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) throw new Error("server " + res.status);
+  return res.json();
+}
+
+function render(lat, lon, rows) {
+  if (meMarker) meMarker.setLatLng([lat, lon]);
+  else meMarker = L.circleMarker([lat, lon], { radius: 8, color: "#fff", weight: 2, fillColor: "#3b82f6", fillOpacity: 1 }).addTo(map);
+  pins.forEach(p => map.removeLayer(p));
+  pins = [];
+  nearbyEl.innerHTML = "";
+  if (!rows.length) {
+    nearbyEl.innerHTML = '<div class="empty">Nothing nearby yet. This is seed data around Logan for now.</div>';
+  }
+  for (const r of rows) {
+    const name = r.name || r.ref || r.kind;
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<div class="dot ${r.kind}"></div>
+      <div><div class="name"></div><div class="meta">${r.kind}</div></div>
+      <div class="dist">${fmtDist(r.distance_m)}</div>`;
+    card.querySelector(".name").textContent = name;
+    nearbyEl.appendChild(card);
+  }
+  map.setView([lat, lon], Math.max(map.getZoom(), 14));
+}
+
+let watchId = null;
+function tick(pos) {
+  const { latitude: lat, longitude: lon } = pos.coords;
+  statusEl.textContent = `Live · ${lat.toFixed(4)}, ${lon.toFixed(4)} · updating every ${REFRESH_MS / 1000}s`;
+  fetchNearest(lat, lon)
+    .then(rows => render(lat, lon, rows))
+    .catch(err => { statusEl.textContent = "Location works, server said: " + err.message; });
+}
+
+goBtn.addEventListener("click", () => {
+  goBtn.disabled = true;
+  goBtn.textContent = "Cruising…";
+  statusEl.textContent = "Getting your location…";
+  if (!("geolocation" in navigator)) { statusEl.textContent = "This browser has no geolocation."; return; }
+  watchId = navigator.geolocation.watchPosition(tick,
+    err => { statusEl.textContent = "Location blocked: " + err.message + ". Check Safari location permission for this site."; goBtn.disabled = false; goBtn.textContent = "Start cruising"; },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+});
+</script>
+</body>
+</html>
