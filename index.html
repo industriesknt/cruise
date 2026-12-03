@@ -1121,7 +1121,6 @@ async function loadMe() {
   await loadPhotos();
   await loadXp();
   await loadProgression(true);   // ranks + achievements + challenges (v0.9.9.2)
-  discRefresh(true);             // road discovery totals for the Home tile (v0.9.12.3)
   loadSocial();
   hideAuth(); renderCars(); draw();
   return true;
@@ -2179,7 +2178,6 @@ async function loadDiscovery() {
     DISC.ok = true;
   } catch (e) { DISC.ok = false; }
   discPaint();
-  if (!cur.sub && cur.v === "view-home") draw();   // the Home Discoveries tile shows the real km
 }
 function discRefresh(force) { if (!force && Date.now() - DISC.tried < 60000) return; loadDiscovery(); }
 const kmFmt = n => (Number(n) || 0).toLocaleString("en-AU", { maximumFractionDigits: 1 });
@@ -2768,7 +2766,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.12.3';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.12.4';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { acct:{host:true, runner:false, plan:'middle'}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2845,7 +2843,7 @@ function vHome() {
   <div id="nearby" class="cr-hscroll"></div>
   <div class="cr-stats">
     <button class="cr-stat" ${act('tab','view-events')}><b>${achStats().meets}</b><span>Meets</span></button>
-    <button class="cr-stat" data-home-discoveries ${act('sub','achievements','discoveries')}><b>${achStats().discoveries}</b><span>Km discovered</span></button>
+    <button class="cr-stat" data-home-discoveries ${act('sub','achievements','discoveries')}><b>${NEARBY_DISC.length}</b><span>Discoveries</span></button>
     <button class="cr-stat" ${act('tab','view-clubs')}><b>${clubsN}</b><span>Clubs</span></button>
   </div>`;
 }
@@ -2930,7 +2928,7 @@ function licenseHtml(h) {
   const car = L.car ? `${L.car.year ? L.car.year + ' ' : ''}${esc(L.car.make || '')} ${esc(L.car.model || '')}` : 'No car yet';
   return `${subHead('Back')}${title('Cruising License')}
   <div class="cr-card" data-license="${esc(L.handle)}"><div class="cr-row-between"><div><p class="cr-kicker">${esc(L.tier.name)} · Tier ${L.tier.level}</p><p class="cr-card-title">${esc(L.handle)}</p></div><span class="cr-chip cr-xptext">${n0(L.tier.xp)} XP</span></div><p class="cr-small">Cruising with <b style="color:#fff">${car.trim()}</b></p></div>
-  <div class="cr-stats cr-stats-4"><div class="cr-stat"><b>${v(st.meets)}</b><span>Meets</span></div><div class="cr-stat"><b>${v(st.discoveries)}</b><span>Km discovered</span></div><div class="cr-stat"><b>${v(st.convoys)}</b><span>Convoys</span></div><div class="cr-stat"><b>${v(st.streak)}</b><span>Streak</span></div></div>
+  <div class="cr-stats cr-stats-4"><div class="cr-stat"><b>${v(st.meets)}</b><span>Meets</span></div><div class="cr-stat"><b>${v(st.discoveries)}</b><span>Discoveries</span></div><div class="cr-stat"><b>${v(st.convoys)}</b><span>Convoys</span></div><div class="cr-stat"><b>${v(st.streak)}</b><span>Streak</span></div></div>
   <h2 class="cr-h2">Clubs</h2>${(L.clubs || []).length ? L.clubs.map(c => `<div class="cr-card"><p class="cr-card-title">${esc(c.name)}</p></div>`).join('') : '<p class="cr-note">No clubs yet.</p>'}
   <h2 class="cr-h2">Best achievements</h2>${(L.achievements || []).length ? `<div class="cr-pills">${L.achievements.map(a => `<span class="cr-chip cr-chip-hot">${esc(a.name)}</span>`).join('')}</div>` : '<p class="cr-note">None unlocked yet.</p>'}
   <h2 class="cr-h2">Garage</h2>${(L.garage || []).length ? L.garage.map(c => `<div class="cr-card"><div class="cr-row-between"><p class="cr-card-title">${c.year ? c.year + ' ' : ''}${esc(c.make || '')} ${esc(c.model || '')}</p>${c.favourite ? '<span class="cr-chip cr-chip-hot">Favourite</span>' : ''}</div></div>`).join('') : '<p class="cr-note">Nothing in the garage yet.</p>'}
@@ -2954,9 +2952,12 @@ const ACH_GROUPS = [
   { key: 'convoys', label: 'Convoys', unit: 'convoys joined', levels: [['First convoy', 1], ['Regular', 10], ['Road captain', 25], ['Convoy legend', 50]] }
 ];
 const BADGES = [['Explorer', 'Discover 50 locations', '42 / 50 discovered'], ['Night Shift', 'Attend 10 evening meets', '7 / 10 evening meets'], ['Crew Leader', 'Host 10 cruises', '3 / 10 cruises hosted'], ['Photogenic', 'Visit 20 photo spots', '15 / 20 photo spots']];
+// Things added to the map near the user (spots and whatever comes later). ONE list: the Mini Map, the Events map and the discovery map
+// must all read their map content from the same underlying data. Empty until that data exists, so the Home tile honestly shows 0.
+const NEARBY_DISC = [];
 const DISC = { ok: false, tried: 0, d: null, car: null, geoMsg: '' };   // road discovery state (filled by prog.js from my_discovery)
 function achStats() {
-  return { meets: 18 + Object.keys(S.joined).length, discoveries: DISC.ok && DISC.d ? Math.round(Number(DISC.d.discovered_km) || 0) : 0, convoys: 12 };   // real unique km (v0.9.12.3), 0 until the server answers
+  return { meets: 18 + Object.keys(S.joined).length, discoveries: REGIONS.reduce((n, r) => n + r[1] + (S.spots[r[0]] || 0), 0), convoys: 12 };
 }
 function achGroupHtml(g, A) {
   const v = A[g.key], next = g.levels.find(l => v < l[1]), done = g.levels.filter(l => v >= l[1]);
