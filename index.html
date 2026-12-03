@@ -398,7 +398,8 @@ body { overflow:hidden; }
 .cr-hero.cr-hero-tap { cursor:pointer; }
 .cr-pgrid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
 .cr-pthumb { position:relative; aspect-ratio:1; border-radius:10px; overflow:hidden; background:#0b1016; border:1px solid var(--line); padding:0; cursor:pointer; }
-.cr-pthumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.cr-pthumb img { width:100%; height:100%; object-fit:cover; display:block; opacity:0; transition:opacity .25s ease; }   /* v0.9.9.1: tiles fade in over the dark skeleton, never a blank hole */
+.cr-pthumb img.ld { opacity:1; }
 .cr-pthumb .cr-cover-tag { position:absolute; left:4px; top:4px; font:800 8px 'Inter',Arial; letter-spacing:.08em; background:var(--lime); color:#001; border-radius:99px; padding:2px 6px; }
 .cr-upload { border:1.5px dashed var(--line); border-radius:14px; padding:16px; text-align:center; color:#cfe; font:700 12px 'Inter',Arial; cursor:pointer; background:rgba(69,200,255,.05); display:block; }
 .cr-upload input { display:none; }
@@ -867,7 +868,11 @@ function render(lat, lon, rows, heading) {
   paintNearbyStrip(rows);
 }
 
+let nearbySig = "";
 function paintNearbyStrip(rows) {
+  const sig = rows.map(r => (r.name || r.ref || r.kind) + "|" + r.kind + "|" + fmtDist(r.distance_m)).join(";");   // v0.9.9.1: rebuild the strip only when what it SHOWS changes (was: full DOM rebuild on every GPS fix)
+  if (sig === nearbySig) return;
+  nearbySig = sig;
   nearbyRows = rows;
   paintNearby();
 }
@@ -1130,7 +1135,7 @@ async function startCruise(i) {
 async function setFavourite(id) {
   const c = MY_CARS.find(x => String(x.id) === String(id)); if (!c || c.is_favorite) return;
   try { await rpc("set_favourite_car", { p_car: c.id }); } catch (e) { say("Could not set your favourite: " + e.message); return; }
-  MY_CARS.forEach(x => { x.is_favorite = x === c; }); carOrder(); renderCars(); draw(); say("Favourite set");
+  MY_CARS.forEach(x => { x.is_favorite = x === c; }); carOrder(); renderCars(); draw(); sayOk("Favourite set");
 }
 // one form for adding and editing a car
 function carFormHtml(pre, c, submit, label) {
@@ -1149,14 +1154,14 @@ async function addCarReal(pre) {
   try {
     const row = Object.assign({ owner_id: SESSION.uid }, f);
     const res = await api("POST", "garage_cars", row, { Prefer: "return=representation" });
-    MY_CARS.push((res && res[0]) || row); carOrder(); renderCars(); say("Car added"); return true;
+    MY_CARS.push((res && res[0]) || row); carOrder(); renderCars(); sayOk("Car added"); return true;
   } catch (e) { const m = plateMsg(e); if (msgEl) msgEl.textContent = m; say(m); return false; }
 }
 async function updateCar(id) {
   const c = MY_CARS.find(x => String(x.id) === String(id)), f = readCarForm("ed"), msgEl = document.getElementById("nc-msg");
   if (!c) return false;
   if (!f.make || !f.model) { if (msgEl) msgEl.textContent = "Add a make and model."; return false; }
-  try { await api("PATCH", "garage_cars?id=eq." + c.id, f); Object.assign(c, f); renderCars(); say("Saved"); return true; }
+  try { await api("PATCH", "garage_cars?id=eq." + c.id, f); Object.assign(c, f); renderCars(); sayOk("Saved"); return true; }
   catch (e) { const m = plateMsg(e); if (msgEl) msgEl.textContent = m; say(m); return false; }
 }
 async function removeCar(i) {
@@ -1166,7 +1171,7 @@ async function removeCar(i) {
   try {
     await deleteFiles((PHOTOS[c.id] || []).map(p => p.path)); await api("DELETE", "garage_cars?id=eq." + c.id); delete PHOTOS[c.id];
     if (c.is_favorite) await loadCars(); else MY_CARS.splice(i, 1);   // the database promotes the next car; read it back instead of guessing
-    renderCars(); draw(); say("Car removed");
+    renderCars(); draw(); sayOk("Car removed");
   } catch (e) { say(e.message); }
 }
 function garageHtml() {
@@ -1194,7 +1199,9 @@ async function deleteAccount() {
 // The client shrinks every photo to <=1280px JPEG (~200 KB) before upload, so the free tier lasts.
 const PHOTOS = {};            // car id -> [{id, car_id, path, is_cover, created_at, url?}] (mine)
 const PH_CAR_MAX = 10, PH_USER_MAX = 60, PH_SIDE = 1280;
-const photoUrl = p => p.url || (SUPABASE_URL + "/storage/v1/object/public/garage-photos/" + p.path);
+const photoUrl = (p, kind) => (kind === "thumb" && (p.thumb_url || p.thumb_path))
+  ? (p.thumb_url || (SUPABASE_URL + "/storage/v1/object/public/garage-photos/" + p.thumb_path))
+  : (p.url || (SUPABASE_URL + "/storage/v1/object/public/garage-photos/" + p.path));
 const coverOf = id => { const l = PHOTOS[id] || []; return l.find(p => p.is_cover) || l[0] || null; };
 // ---- non-destructive cover (v0.9.8.3): the cover is the original photo plus a saved crop rect
 // {x,y,w,h,iw,ih} in image pixels (the framed 96:78 region; it may reach past the edges when zoomed out,
@@ -1219,16 +1226,18 @@ window.paintCoverCrops = paintCoverCrops;
 window.addEventListener("resize", () => paintCoverCrops());
 async function loadPhotos() {
   try {
-    const rows = (await api("GET", "garage_photos?select=id,car_id,path,is_cover,crop,created_at&owner_id=eq." + SESSION.uid + "&order=created_at")) || [];
+    let rows;
+    try { rows = (await api("GET", "garage_photos?select=id,car_id,path,thumb_path,is_cover,crop,created_at&owner_id=eq." + SESSION.uid + "&order=created_at")) || []; }
+    catch (e) { rows = (await api("GET", "garage_photos?select=id,car_id,path,is_cover,crop,created_at&owner_id=eq." + SESSION.uid + "&order=created_at")) || []; }   // pre-migration-M schema
     for (const k of Object.keys(PHOTOS)) delete PHOTOS[k];
     for (const r of rows) (PHOTOS[r.car_id] = PHOTOS[r.car_id] || []).push(r);
   } catch (e) { /* photos are optional: the garage still works if the table is not there yet */ }
 }
-async function shrinkJpeg(file) {
+async function shrinkJpeg(file, max) {
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
   catch (e) { bmp = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("That file is not a readable image.")); im.src = URL.createObjectURL(file); }); }
-  const w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight, k = Math.min(1, PH_SIDE / Math.max(w, h));
+  const w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight, k = Math.min(1, (max || PH_SIDE) / Math.max(w, h));
   const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("Could not shrink that photo.")), "image/jpeg", 0.82));
@@ -1251,32 +1260,36 @@ async function uploadPhotos(carId, files) {
   for (const f of list) {
     if ((PHOTOS[carId] || []).length >= PH_CAR_MAX) { say("10 photos per car is the beta limit."); break; }
     if (mineCount() >= PH_USER_MAX) { say("60 photos total is the beta limit."); break; }
-    say("Uploading " + (done + 1) + " of " + list.length + "\u2026");
+    sayOk("Uploading " + (done + 1) + " of " + list.length + "...");
     try {
       const blob = await shrinkJpeg(f);
       const uid = SESSION.uid, name = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(36).slice(2)) + ".jpg";
       const path = uid + "/" + carId + "/" + name;
-      let url = null;
-      if (MOCK) url = URL.createObjectURL(blob); else await storageCall("POST", "garage-photos/" + path, blob, "image/jpeg");
+      const thumbBlob = await shrinkJpeg(f, 480);   // v0.9.9.1: gallery tiles load the 480px thumb, not the 1280px original
+      const thumbPath = uid + "/" + carId + "/thumb_" + name;
+      let url = null, thumbUrl = null;
+      if (MOCK) { url = URL.createObjectURL(blob); thumbUrl = URL.createObjectURL(thumbBlob); }
+      else { await storageCall("POST", "garage-photos/" + path, blob, "image/jpeg"); await storageCall("POST", "garage-photos/" + thumbPath, thumbBlob, "image/jpeg"); }
       let row;
       try {
-        const res = await api("POST", "garage_photos", { car_id: carId, owner_id: uid, path }, { Prefer: "return=representation" });
+        const res = await api("POST", "garage_photos", { car_id: carId, owner_id: uid, path, thumb_path: thumbPath }, { Prefer: "return=representation" });
         row = res && res[0];
-      } catch (e) { if (!MOCK) await deleteFiles([path]).catch(() => {}); throw e; }   // no orphan file if the row is refused
+      } catch (e) { if (!MOCK) await deleteFiles([path, thumbPath]).catch(() => {}); throw e; }   // no orphan file if the row is refused
       if (!row) throw new Error("Could not save the photo.");
       if (url) row.url = url;
+      if (thumbUrl) row.thumb_url = thumbUrl;
       (PHOTOS[carId] = PHOTOS[carId] || []).push(row);
       if (row.is_cover) PHOTOS[carId].forEach(p => { if (p.id !== row.id) p.is_cover = false; });
       done++;
     } catch (e) { say(/photo_limit/.test(e.message) ? "Photo limit reached." : e.message); break; }
   }
-  if (done) say(done + " photo" + (done === 1 ? "" : "s") + " added");
+  if (done) sayOk(done + " photo" + (done === 1 ? "" : "s") + " added");
   draw();
 }
 async function setCoverPhoto(id) {
   try { await rpc("set_cover_photo", { p_photo: id }); } catch (e) { say(e.message); return false; }
   for (const l of Object.values(PHOTOS)) if (l.some(p => p.id === id)) l.forEach(p => { p.is_cover = p.id === id; });
-  say("Cover photo set"); return true;
+  sayOk("Cover photo set"); return true;
 }
 async function deletePhoto(id) {
   let carId = null, ph = null;
@@ -1285,7 +1298,7 @@ async function deletePhoto(id) {
   try { await deleteFiles([ph.path]); await api("DELETE", "garage_photos?id=eq." + id); } catch (e) { say(e.message); return false; }
   PHOTOS[carId] = PHOTOS[carId].filter(p => p.id !== id);
   if (ph.is_cover && PHOTOS[carId].length) PHOTOS[carId][0].is_cover = true;   // same rule as the DB trigger
-  say("Photo deleted"); return true;
+  sayOk("Photo deleted"); return true;
 }
 // pages: the car page (cover hero, specs, build sheet) and the gallery. Called from vSub.
 function betaSub(d) {
@@ -1303,7 +1316,7 @@ function betaSub(d) {
   if (d.sub === "photos") {
     return `${subHead("Back")}${title(name)}<p class="cr-small">${ph.length} of ${PH_CAR_MAX} photos · the cover is the first card on your car page.</p>
     ${ph.length < PH_CAR_MAX ? `<label class="cr-upload">+ Add photos<input id="photoin" type="file" accept="image/*" multiple data-car="${c.id}"></label>` : ""}
-    <div class="cr-pgrid">${ph.map((p, i) => `<button class="cr-pthumb" data-act="pvopen" data-arg="${c.id}|${i}" aria-label="Open photo ${i + 1}"><img loading="lazy" decoding="async" alt="" src="${photoUrl(p)}">${p.is_cover ? '<span class="cr-cover-tag">COVER</span>' : ""}</button>`).join("")}</div>
+    <div class="cr-pgrid">${ph.map((p, i) => `<button class="cr-pthumb" data-act="pvopen" data-arg="${c.id}|${i}" aria-label="Open photo ${i + 1}"><img loading="lazy" decoding="async" alt="" src="${photoUrl(p, "thumb")}" onload="this.classList.add('ld')">${p.is_cover ? '<span class="cr-cover-tag">COVER</span>' : ""}</button>`).join("")}</div>
     ${ph.length ? "" : '<p class="cr-note">No photos yet. Add some shots of your build.</p>'}`;
   }
   const row = (a, b) => b ? `<tr><td>${a}</td><td>${b}</td></tr>` : "";
@@ -1399,7 +1412,7 @@ async function saveCoverCrop(p, crop) {
 async function pvCover() {
   const l = PHOTOS[PV.carId] || [], p = l[pvIndex()]; if (!p) return;
   const crop = await cropCover(p, cr => saveCoverCrop(p, cr)); if (!crop) return;   // cancelled: nothing changes
-  if (p.is_cover) { say("Cover updated"); pvOpen(PV.carId, pvIndex()); draw(); return; }
+  if (p.is_cover) { sayOk("Cover updated"); pvOpen(PV.carId, pvIndex()); draw(); return; }
   if (await setCoverPhoto(p.id)) pvOpen(PV.carId, pvIndex());
 }
 async function pvDelete() {
@@ -1441,7 +1454,7 @@ document.getElementById("carpark").addEventListener("click", () => {
   if (typeof clearRoute === "function") clearRoute();
   cruiseStop();
   CARS_FULL = false; carpickEl.hidden = false; renderCars();
-  say("Parked. Route and cruise ended.");
+  sayOk("Parked. Route and cruise ended.");
 });
 
 // ---- position feed (real GPS or the mock driver) ----
@@ -1518,7 +1531,7 @@ async function cruiseLeave() {
   sessApply(null);
 }
 async function cruiseRemove(h) {
-  try { await rpc("cruise_remove", { p_handle: h }); say(h + " removed from the cruise"); sessRemoved = h; await sessSync(); if (typeof ucRepaint === "function") ucRepaint(); }
+  try { await rpc("cruise_remove", { p_handle: h }); sayOk(h + " removed from the cruise"); sessRemoved = h; await sessSync(); if (typeof ucRepaint === "function") ucRepaint(); }
   catch (e) { say("Could not remove " + h); }
 }
 window.__sessCtl = {
@@ -1641,13 +1654,18 @@ function tick(pos) {
     CRUISE.lastPush = now;
     render(lat, lon, nearbyRows || [], heading);   // Olly 1:29: dot/camera update instantly, never wait on the server roundtrip
     CRUISE.pushes++;
-    rpc("update_position", { p_lat: lat, p_lon: lon, p_heading: heading, p_car: CRUISE.car })
-      .then(() => Promise.all([rpc("nearest3", { my_lat: lat, my_lon: lon }), rpc("nearby_cruisers", { my_lat: lat, my_lon: lon })]))
-      .then(([rows, cr]) => {
+    // v0.9.9.1: all four calls in parallel - dots, the strip and the cruise list land one roundtrip sooner
+    Promise.all([
+      rpc("update_position", { p_lat: lat, p_lon: lon, p_heading: heading, p_car: CRUISE.car }),
+      rpc("nearest3", { my_lat: lat, my_lon: lon }),
+      rpc("nearby_cruisers", { my_lat: lat, my_lon: lon }),
+      rpc("cruise_session", {})
+    ])
+      .then(([, rows, cr, sess]) => {
         nearbyRows = rows || []; paintNearbyStrip(nearbyRows);
         // Olly 4:09: only paint live dots - anything older than 25s (5 missed 5s uploads) is gone
         paintCruisers((cr || []).filter(c => c.age_s == null || c.age_s <= 25));
-        sessSync();   // v0.9.9: piggyback the cruise-session poll on the same 5s tick
+        sessApply(sess || null);   // v0.9.9: the cruise list rides the same tick
       })
       .catch(err => { statusEl.textContent = "Location works, server said: " + err.message; });
   } else {
@@ -1693,7 +1711,7 @@ async function earnXp(rule, ref, why) {
   if (!XP.ok) { say("XP isn't available right now."); return false; }
   try {
     const r = await rpc("award_xp", { p_rule: rule, p_ref: ref || null });
-    if (r && r.awarded) { S.xp = r.total; XP.log.unshift({ at: new Date().toISOString(), label: r.label, xp: r.xp }); XP.log.length = Math.min(XP.log.length, 30); say("+" + r.xp + " XP \u00b7 " + why); draw(); return true; }
+    if (r && r.awarded) { S.xp = r.total; XP.log.unshift({ at: new Date().toISOString(), label: r.label, xp: r.xp }); XP.log.length = Math.min(XP.log.length, 30); sayOk("+" + r.xp + " XP \u00b7 " + why); draw(); return true; }
     say(XP_REFUSED[r && r.reason] || "No XP awarded.");
   } catch (e) { say(e.message); }
   return false;
@@ -2237,7 +2255,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.9';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.9.1';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2248,7 +2266,12 @@ function level() {
   return {n:i+1,name:c.name,pct:Math.round((S.xp-c.at)/(x.at-c.at)*100),line:n0(S.xp)+' / '+n0(x.at)+' XP',next:n0(x.at-S.xp)+' XP to '+x.name};
 }
 let toastT;
-function say(t) { S.toast = t; paintToast(); clearTimeout(toastT); toastT = setTimeout(() => { S.toast = ''; paintToast(); }, 2400); }
+function logEvt(kind, t) {   // v0.9.9.1 (Olly): every toast lives in the backend for error finding, shown or not
+  try { if (typeof console !== "undefined") console.debug("[log]", kind, t); } catch (e) {}
+  try { if (typeof SESSION !== "undefined" && SESSION && !MOCK && typeof rpc === "function") rpc("app_log", { p_kind: kind, p_message: String(t) }).catch(() => {}); } catch (e) {}
+}
+function say(t) { logEvt("show", t); S.toast = t; paintToast(); clearTimeout(toastT); toastT = setTimeout(() => { S.toast = ''; paintToast(); }, 2400); }
+function sayOk(t) { logEvt("ok", t); }   // success confirmations: logged, never shown (Olly 3 Dec)
 function paintToast() { let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; el.className = 'cr-toast'; el.setAttribute('role','status'); document.body.appendChild(el); } el.hidden = !S.toast; el.textContent = S.toast; }
 function earn(n, why) { S.xp += n; say('+' + n + ' XP · ' + why); }
 // every demo action earns through the server when it exists (rules, caps and totals live there); local demo mode keeps the old behaviour
@@ -2855,11 +2878,12 @@ function crewEl() {
 }
 function crewSet(sess) {
   try {
-    CREW.clear(); SESS_ME_LEADER = false;
-    if (sess && sess.members) sess.members.forEach(m => {
-      if (m.me) { SESS_ME_LEADER = !!m.leader; return; }
-      CREW.set(m.handle, { car: m.car, leader: !!m.leader });
-    });
+    const next = new Map(); let meLead = false;
+    if (sess && sess.members) sess.members.forEach(m => { if (m.me) meLead = !!m.leader; else next.set(m.handle, { car: m.car, leader: !!m.leader }); });
+    let same = meLead === SESS_ME_LEADER && next.size === CREW.size;   // v0.9.9.1: repaint only when the session actually changed (was: full list rebuild every 5s poll)
+    if (same) next.forEach((m, h) => { const o = CREW.get(h); if (!o || o.car !== m.car || o.leader !== m.leader) same = false; });
+    if (same) return;
+    CREW.clear(); SESS_ME_LEADER = meLead; next.forEach((m, h) => CREW.set(h, m));
     crewPaint();
   } catch (e) {}
 }
