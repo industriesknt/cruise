@@ -952,6 +952,7 @@ function mockApi(method, path, body) {
   }
   { const x = mockSocial(path, body); if (x) return x; }
   { const x = mockXp(path, body); if (x) return x; }   // XP, leaderboards and their admin functions (beta/xp.js)
+  { const x = mockProg(path, body); if (x) return x; }   // progression: my_progression (beta/prog.js)
   if (path === "rpc/set_cover_photo") { const t = MOCK_PHOTOS.find(x => x.id === body.p_photo); if (t) { MOCK_PHOTOS.forEach(x => { if (x.car_id === t.car_id) x.is_cover = false; }); t.is_cover = true; } return Promise.resolve(null); }
   if (path === "rpc/is_admin") return Promise.resolve(QS0.get("admin") === "1");
   if (path === "rpc/admin_overview") return QS0.get("admin") === "1" ? Promise.resolve({ signups: 7, cap: 30, signups_7d: 7, signups_24h: 2, cars: 11, photos: 19, live_now: 3, share_public: 5, share_friends: 1, share_private: 1 }) : Promise.reject(new Error("not_admin"));
@@ -1056,6 +1057,7 @@ async function loadMe() {
  
   await loadPhotos();
   await loadXp();
+  await loadProgression(true);   // ranks + achievements + challenges (v0.9.9.2)
   loadSocial();
   hideAuth(); renderCars(); draw();
   return true;
@@ -1550,6 +1552,7 @@ function cruiseStart() {
   if (typeof routeCardSync === "function") routeCardSync();
 }
 function cruiseStop() {
+  if (CRUISE.active) { loadProgression(true); flushUnlocks(); }   // bank the cruise, then pop any queued unlocks
   const was = CRUISE.active;
   CRUISE.active = false; CRUISE.car = null; CRUISE.lastPush = 0;
   feedStop(); watchdogStop();
@@ -1751,7 +1754,7 @@ const MOCK_XP = (() => {
       { key: "weekly_challenge", label: "Weekly challenge done", xp: 750, enabled: true, daily_cap: 1, cooldown_s: 0, burst_n: 10, sort: 2 },
       { key: "new_spot", label: "Found a new spot", xp: 100, enabled: true, daily_cap: 10, cooldown_s: 0, burst_n: 3, sort: 3 },
       { key: "meet_posted", label: "Posted a meet", xp: 100, enabled: true, daily_cap: 5, cooldown_s: 0, burst_n: 10, sort: 4 }],
-    levels: [{ level: 1, name: "Rookie", at: 0, perk: "Join meets, basic profile" }, { level: 2, name: "Street", at: 2000, perk: "Your car shows on the map, custom plate tag" }, { level: 3, name: "Enthusiast", at: 6000, perk: "Early meet alerts, profile badge" }, { level: 4, name: "Veteran", at: 15000, perk: "Host a convoy, partner discounts unlock" }],
+    levels: [{ level: 1, name: "Rookie", at: 0, perk: "Join meets, basic profile" }, { level: 2, name: "Street", at: 2000, perk: "Your car shows on the map, custom plate tag" }, { level: 3, name: "Enthusiast", at: 6000, perk: "Early meet alerts, profile badge" }, { level: 4, name: "Veteran", at: 15000, perk: "Host a convoy, partner discounts unlock" }, { level: 5, name: "Elite", at: 30000, perk: "Elite badge, first dibs on new features" }],
     ledger: [{ id: 1, handle: "jess_barra", rule: "join_event", xp: 150, ref: "x", at: ago(2 * 3600000) }, { id: 2, handle: "jess_barra", rule: "weekly_challenge", xp: 750, ref: "y", at: ago(3600000) }, { id: 3, handle: "kai_gtr", rule: "join_event", xp: 150, ref: "z", at: ago(day * 3) }],
     seq: 10, flags: [{ id: 1, at: ago(600000), kind: "burst", detail: "3 awards in 60 seconds", rule_key: "new_spot", handle: "kai_gtr", resolved_at: null }],
     boards: [{ id: 1, name: "This week", rule_key: null, period: "week", top_n: 20, visible: true, sort: 1, since: null }, { id: 2, name: "All time", rule_key: null, period: "all", top_n: 20, visible: true, sort: 2, since: null }, { id: 3, name: "Spots", rule_key: "new_spot", period: "month", top_n: 10, visible: false, sort: 3, since: null }],
@@ -1787,7 +1790,7 @@ function mockXp(path, body) {
   if (n === "admin_rules") return ok(M.rules.map(r => Object.assign({}, r)));
   if (n === "admin_save_rule") { if (body.p_xp < 0) return no("xp must be 0 or more"); let r = M.rules.find(x => x.key === body.p_key); if (!r) { r = { key: body.p_key, sort: M.rules.length + 1 }; M.rules.push(r); } Object.assign(r, { label: body.p_label, xp: body.p_xp, enabled: body.p_enabled, daily_cap: body.p_daily_cap, cooldown_s: body.p_cooldown_s, burst_n: body.p_burst_n }); return ok(null); }
   if (n === "admin_levels") return ok(M.levels.map(l => Object.assign({}, l)));
-  if (n === "admin_save_levels") { let prev = -1; for (const l of body.p_levels) { if (l.at <= prev) return no("thresholds_must_rise"); prev = l.at; } M.levels = body.p_levels.map(l => Object.assign({ perk: "" }, l)); return ok(null); }
+  if (n === "admin_save_levels") { if (!body.p_levels || body.p_levels.length !== 5) return no("need_5_levels"); let prev = -1; for (const l of body.p_levels) { if (l.at <= prev) return no("thresholds_must_rise"); prev = l.at; } M.levels = body.p_levels.map(l => Object.assign({ perk: "" }, l)); return ok(null); }
   if (n === "admin_boards") return ok({ master: M.master, boards: M.boards.map(b => Object.assign({}, b)) });
   if (n === "admin_set_boards_master") { M.master = !!body.p_visible; return ok(null); }
   if (n === "admin_save_board") { let b = M.boards.find(x => x.id === body.p_id); if (!b) { b = { id: ++M.seq, since: null }; M.boards.push(b); } Object.assign(b, { name: body.p_name, rule_key: body.p_rule_key || null, period: body.p_period, top_n: body.p_top_n, visible: body.p_visible, sort: body.p_sort == null ? M.boards.length : body.p_sort }); return ok(b.id); }
@@ -1800,6 +1803,212 @@ function mockXp(path, body) {
   if (n === "admin_flags") return ok(M.flags.filter(f => body.p_include_resolved || !f.resolved_at).map(f => Object.assign({}, f)));
   if (n === "admin_resolve_flag") { const f = M.flags.find(x => x.id === body.p_id); if (f) f.resolved_at = new Date().toISOString(); return ok(null); }
   return null;
+}
+
+// ---- Progression (v0.9.9.2): 6 ranks with levels inside, 109 achievements, rotating challenges. ----
+// Everything is earned and judged by the server engine (migration N): the app only reads
+// my_progression() and shows what it says. Achievements/challenges whose feature is not built
+// stay hidden ("coming soon") because the server never returns them as active.
+const PROG = { ok: false, at: 0, tried: 0, rank: null, levels: [], achievements: [], challenges: [], stats: {}, unlocked: 0, activeTotal: 0, queue: [], seen: {} };
+const PROG_CATS = [
+  ["driving", "Driving"], ["road", "Road discovery"], ["group", "Group cruising"], ["leadership", "Leadership"],
+  ["garage", "Garage and vehicles"], ["events", "Events"], ["clubs", "Clubs"], ["community", "Community"], ["secret", "Secret"]
+];
+const PROG_RARITY = { common: "#8b98a5", uncommon: "#5fd68a", rare: "#45c8ff", epic: "#c084fc", legendary: "#f5c542", mythic: "#ff6b6b" };
+async function loadProgression(silent) {
+  PROG.tried = Date.now();   // counted whether it works or not: a failing server retries once a minute, never in a loop
+  try {
+    const p = await rpc("my_progression");
+    PROG.ok = true; PROG.at = Date.now();
+    PROG.rank = p.rank || null; PROG.levels = p.levels || [];
+    PROG.achievements = p.achievements || []; PROG.challenges = p.challenges || [];
+    PROG.stats = p.stats || {}; PROG.unlocked = p.unlocked || 0; PROG.activeTotal = p.active_total || 0;
+    S.xp = Number(p.xp) || 0;
+    applyRanks();
+    const fresh = (p.new || []).filter(x => !PROG.seen[x.kind + ":" + x.key]);
+    fresh.forEach(x => { PROG.seen[x.kind + ":" + x.key] = 1; });
+    if (fresh.length) queueUnlocks(fresh);
+  } catch (e) { PROG.ok = false; }
+  if (!silent) draw();
+}
+// throttled refresh for pages that show live progress (once a minute at most, failures included)
+function progRefresh() { if (Date.now() - PROG.tried < 60000) return; loadProgression(); }
+function applyRanks() {
+  if (!PROG.levels.length) return;
+  const t = PROG.levels.map(l => ({ name: l.name, at: l.at, perk: l.perk || "" }));
+  t.push({ name: "Legend", at: Infinity, perk: "Monthly top 1%: best deals, free merch drops, featured car" });
+  TIERS.length = 0; t.forEach(x => TIERS.push(x));
+  if (!applyRanks.remapped) { applyRanks.remapped = true; REWARDS.forEach(r => { if (r[1] === 5) r[1] = 6; }); }   // Legend rewards move from rung 5 to rung 6
+}
+// rank + level shown everywhere (Home card, Profile, Rewards). Server rank wins; local estimate only until the first load.
+level = function () {
+  if (PROG.ok && PROG.rank) {
+    const r = PROG.rank;
+    const line = n0(S.xp) + " XP · level " + r.level;
+    let next;
+    if (r.legend) next = "Legend: top 1% this month";
+    else if (r.next_at != null) next = n0(Math.max(0, r.next_at - S.xp)) + " XP to " + r.next_name;
+    else next = r.base_name === "Elite" ? "Monthly top 1% reaches Legend" : "";
+    return { n: r.rank, name: r.name, pct: r.legend ? 100 : r.pct, line: line, next: next };
+  }
+  let i = 0; TIERS.forEach((t, k) => { if (isFinite(t.at) && S.xp >= t.at) i = k; });
+  const c = TIERS[i], x = TIERS[i + 1];
+  if (!x || !isFinite(x.at)) return { n: i + 1, name: c.name, pct: 100, line: n0(S.xp) + " XP", next: "Monthly top 1% reaches Legend" };
+  return { n: i + 1, name: c.name, pct: Math.round((S.xp - c.at) / (x.at - c.at) * 100), line: n0(S.xp) + " / " + n0(x.at) + " XP", next: n0(x.at - S.xp) + " XP to " + x.name };
+};
+// unlock notifications: new events, not confirmations, so they show - but never over the drive. They queue while cruising.
+function queueUnlocks(list) {
+  PROG.queue = PROG.queue.concat(list);
+  flushUnlocks();
+}
+function flushUnlocks() {
+  if (typeof CRUISE !== "undefined" && CRUISE.active) return;   // eyes on the road; they pop when the cruise ends
+  while (PROG.queue.length) {
+    const u = PROG.queue.shift();
+    say((u.kind === "challenge" ? "Challenge done: " : "Achievement unlocked: ") + u.name + " · +" + u.xp + " XP");
+    if (PROG.queue.length) break;   // one toast at a time; the rest show on the next draw
+  }
+  if (PROG.queue.length) setTimeout(flushUnlocks, 2600);
+}
+// challenges: real rotated picks with live progress. They complete by driving, never by tapping.
+challengeCard = function (home) {
+  progRefresh();
+  if (!PROG.ok) return "";
+  const bar = c => `${xpBar(Math.min(100, (c.target ? c.progress / c.target * 100 : 0)), true)}<div class="cr-row-between"><p class="cr-small">${c.progress} / ${c.target}</p>${c.done ? '<span class="cr-chip">Done</span>' : ""}</div>`;
+  if (home) {
+    const nextUp = PROG.challenges.find(c => !c.done);
+    if (!nextUp) return `<div class="cr-card cr-challenge"><div class="cr-trophy">${ic("trophy", "")}</div><div style="flex:1;min-width:0;"><div class="cr-row-between"><p class="cr-card-title">Challenges</p></div><p class="cr-small">All of today's challenges are done. New ones land at midnight.</p></div></div>`;
+    return `<div class="cr-card cr-challenge" ${act("evtab", "Challenges")} style="cursor:pointer">
+      <div class="cr-trophy">${ic("trophy", "")}</div>
+      <div style="flex:1;min-width:0;">
+        <div class="cr-row-between"><p class="cr-card-title">${nextUp.pool.charAt(0).toUpperCase() + nextUp.pool.slice(1)} challenge</p><span class="cr-reward cr-xptext">+${nextUp.xp} XP</span></div>
+        <p class="cr-small">${nextUp.name}: ${nextUp.descr}</p>
+        ${bar(nextUp)}
+      </div></div>`;
+  }
+  const resets = { daily: "New ones at midnight", weekly: "Resets Monday midnight", monthly: "Resets on the 1st" };
+  return ["daily", "weekly", "monthly"].map(pool => {
+    const list = PROG.challenges.filter(c => c.pool === pool);
+    if (!list.length) return "";
+    return `<h2 class="cr-h2">${pool.charAt(0).toUpperCase() + pool.slice(1)} challenges</h2><p class="cr-small" style="margin-top:-6px">${resets[pool]} (Brisbane time).</p>`
+      + list.map(c => `<div class="cr-card"${c.done ? ' data-done="1"' : ""}><div class="cr-row-between"><p class="cr-card-title">${c.name}</p><span class="cr-reward cr-xptext">+${c.xp} XP</span></div><p class="cr-small">${c.descr}</p>${bar(c)}</div>`).join("");
+  }).join("") + `<p class="cr-note">Challenges complete themselves as you cruise. Nothing to tap, nothing to claim.</p>`;
+};
+// the real Achievements page: every active achievement with live progress, grouped by category.
+// Categories whose features are not built yet show one Coming soon card; secrets stay ??? until unlocked.
+vAchievements = function () {
+  progRefresh();
+  if (!PROG.ok) return `${subHead("Back")}${title("Achievements")}<p class="cr-note">Achievements load once you're signed in and the progression update is on the server.</p>`;
+  const l = level();
+  const card = a => {
+    const un = !!a.unlocked_at;
+    return `<div class="cr-card" data-ach-key="${a.key}" data-unlocked="${un ? 1 : 0}">
+      <div class="cr-row-between"><p class="cr-card-title">${a.secret && !un ? "???" : a.name}</p><span class="cr-chip" style="color:${PROG_RARITY[a.rarity] || "#8b98a5"};border-color:${PROG_RARITY[a.rarity] || "#8b98a5"}">${a.rarity}</span></div>
+      <p class="cr-small">${a.descr}</p>
+      ${un ? `<p class="cr-small" style="color:var(--lime)">Unlocked ${new Date(a.unlocked_at).toLocaleDateString("en-AU", { day: "numeric", month: "short" })} · +${a.xp} XP</p>`
+           : `${xpBar(Math.min(100, a.target ? a.progress / a.target * 100 : 0))}<div class="cr-row-between cr-small"><span>${a.progress} / ${a.target}</span><span class="cr-xptext">+${a.xp} XP</span></div>`}
+    </div>`;
+  };
+  return `${subHead("Back")}${title("Achievements")}
+  <div class="cr-stats"><div class="cr-stat"><b>${PROG.unlocked} / ${PROG.activeTotal}</b><span>Unlocked</span></div><div class="cr-stat"><b>${n0(S.xp)}</b><span>XP</span></div><div class="cr-stat"><b>${l.name}</b><span>Rank ${l.n} of ${TIERS.length}</span></div></div>
+  ${PROG_CATS.map(([k, label]) => {
+    const list = PROG.achievements.filter(a => a.category === k);
+    if (!list.length) return `<h2 class="cr-h2">${label}</h2><div class="cr-card"><p class="cr-small">Coming soon. ${label} achievements unlock here once that feature ships.</p></div>`;
+    return `<h2 class="cr-h2">${label}</h2>` + list.map(card).join("");
+  }).join("")}
+  <p class="cr-note">XP rewards exploring and showing up, never speed or dangerous driving.</p>`;
+};
+// Events > Challenges tab shows the real rotating challenges instead of the demo list
+vEvents = function () {
+  const t = S.evtab;
+  const shown = EV.filter(e => !FEATURED_IDS.includes(e.id) && e.id !== "home" && e.kind === t);
+  let h = `${title("Events")}<div class="cr-subtabs" role="tablist">${["Meets", "Drives", "Challenges", "Map"].map(x => `<button role="tab" aria-selected="${t === x}" class="cr-subtab" ${act("evtab", x)}>${x}</button>`).join("")}</div>`;
+  if (t === "Map") {
+    const kindIcon = { Meets: "ppl", Drives: "mtn" };
+    return h + `<div class="cr-evmap-wrap"><div id="evmap" class="cr-evmap"></div>`
+      + `<button class="cr-evfilter ${S.evfilterOpen ? "on" : ""}" ${act("evfilter")}>${ic("pin")} Filter</button>`
+      + (S.evfilterOpen ? `<div class="cr-evlegend">${["Meets", "Drives"].map(k => `<button class="cr-evlegend-row ${S.evTypes[k] ? "" : "off"}" ${act("evtype", k)}><span class="cr-pin cr-pin-sm cr-pin-${k.toLowerCase()}">${ic(kindIcon[k])}</span>${k}<span class="cr-evlegend-state">${S.evTypes[k] ? "On" : "Off"}</span></button>`).join("")}</div>` : "")
+      + `</div>`;
+  }
+  if (t === "Meets") h += featuredCarousel();
+  if (t === "Challenges") return h + challengeCard(false);
+  if (t === "Meets" || t === "Drives") h += shown.map(e => `<div class="cr-evrow${tc(e)}" ${act("sub", "event", e.id)}>${scene(e.scene, "cr-evrow-img")}<div class="cr-evrow-body"><span class="cr-evlabel">${ic(e.icon)} ${e.label}</span><p class="cr-evname">${e.name}</p><p class="cr-small">${e.date}</p><div class="cr-row-between"><p class="cr-small">${e.going + (S.joined[e.id] ? 1 : 0)} attending</p>${joinBtn(e, true)}</div></div></div>`).join("");
+  return h + `<p class="cr-note">Real meets from public listings. Check the organiser's page before you go, details can change.</p>`;
+};
+
+// ---- mock backend for my_progression (only with ?mock=1) ----
+const MOCK_PROG = (() => {
+  const ach = (key, name, descr, category, rarity, xp, stat, target, extra) => Object.assign({ key, name, descr, category, rarity, xp, stat, target, secret: false, unlocked_at: null, detail: "" }, extra || {});
+  return {
+    stats: { km: 42.6, group_km: 12.3, sess_count: 7, cruise_secs: 5400, morning: 1, evening: 2, weekend: 2, sunday: 1, car_km_max: 30, car_sess_max: 5, cars_cruised: 2, cars: 2, cars_complete: 1, meets: 3, hosted: 0, cruises_joined: 3, largest_cruise: 4, cruises_led: 1, largest_led: 4, lead_routes: 1, unique_joiners: 3, unique_partners: 3, top_partner_cruises: 2, friend_cruises: 1, member_days: 5, beta_member: 1 },
+    achievements: [
+      ach("ignition", "Ignition", "Complete your first cruise", "driving", "common", 100, "sess_count", 1),
+      ach("run_in", "Run In", "Cruise 100 km", "driving", "common", 100, "km", 100),
+      ach("behind_the_wheel", "Behind the Wheel", "Cruise 500 km", "driving", "common", 100, "km", 500),
+      ach("weekend_warrior", "Weekend Warrior", "Cruise on 10 separate weekends", "driving", "uncommon", 250, "weekend", 10),
+      ach("better_together", "Better Together", "Join your first cruise", "group", "common", 100, "cruises_joined", 1),
+      ach("rolling_deep", "Rolling Deep", "Participate in a five-car cruise", "group", "common", 100, "largest_cruise", 5),
+      ach("familiar_faces", "Familiar Faces", "Cruise with the same person five times", "group", "uncommon", 250, "top_partner_cruises", 5),
+      ach("side_by_side", "Side by Side", "Accumulate 500 group cruising kilometres", "group", "rare", 500, "group_km", 500),
+      ach("lead_the_way", "Lead the Way", "Lead your first cruise", "leadership", "common", 100, "cruises_led", 1),
+      ach("trusted_leader", "Trusted Leader", "Complete 10 lead routes", "leadership", "uncommon", 250, "lead_routes", 10),
+      ach("the_beginning", "The Beginning", "Add your first vehicle", "garage", "common", 100, "cars", 1),
+      ach("garage_built", "Garage Built", "Complete your first vehicle profile", "garage", "common", 100, "cars_complete", 1),
+      ach("maiden_voyage", "Maiden Voyage", "Complete a vehicle's first cruise", "garage", "common", 100, "car_sess_max", 1),
+      ach("getting_acquainted", "Getting Acquainted", "Cruise 100 km in one vehicle", "garage", "common", 100, "car_km_max", 100),
+      ach("first_appearance", "First Appearance", "Attend your first meet", "events", "common", 100, "meets", 1),
+      ach("making_an_appearance", "Making an Appearance", "Attend five meets", "events", "common", 100, "meets", 5),
+      ach("first_host", "First Host", "Host your first verified meet", "events", "common", 100, "hosted", 1),
+      ach("day_one", "Day One", "Participate in the original beta", "community", "legendary", 2500, "beta_member", 1),
+      ach("og", "OG", "Reach one year of membership", "community", "epic", 1000, "member_days", 365),
+      ach("the_reunion", "The Reunion", "???", "secret", "uncommon", 250, "secret_reunion", 1, { secret: true })
+    ],
+    challenges: [
+      { key: "d_better_together", name: "Better Together", descr: "Participate in a cruise", pool: "daily", xp: 150, stat: "cruises_joined", target: 1 },
+      { key: "d_behind_the_wheel", name: "Behind the Wheel", descr: "Complete a normal cruising session", pool: "daily", xp: 100, stat: "sess_count", target: 1 },
+      { key: "d_meet_someone_new", name: "Meet Someone New", descr: "Cruise with a new participant", pool: "daily", xp: 150, stat: "unique_partners", target: 1 },
+      { key: "w_the_weekend_crew", name: "The Weekend Crew", descr: "Participate in two separate cruises", pool: "weekly", xp: 500, stat: "cruises_joined", target: 2 },
+      { key: "w_make_an_appearance", name: "Make an Appearance", descr: "Attend a car meet", pool: "weekly", xp: 750, stat: "meets", target: 1 },
+      { key: "w_garage_time", name: "Garage Time", descr: "Cruise in two different vehicles", pool: "weekly", xp: 500, stat: "cars_cruised", target: 2 },
+      { key: "m_rolling_together", name: "Rolling Together", descr: "Participate in five group cruises", pool: "monthly", xp: 2500, stat: "cruises_joined", target: 5 },
+      { key: "m_part_of_the_scene", name: "Part of the Scene", descr: "Attend three car meets", pool: "monthly", xp: 3000, stat: "meets", target: 3 }
+    ],
+    fresh: [],   // tests set MOCK_PROG.fresh to exercise the unlock notifications
+    baselines: null
+  };
+})();
+function mockProg(path, body) {
+  if (path !== "rpc/my_progression") return null;
+  const M = MOCK_PROG, live = MOCK_XP.ledger.filter(l => !l.void_at);
+  const xp = live.filter(l => l.handle === "olly").reduce((a, l) => a + l.xp, 0);
+  if (!M.baselines) {   // first sight this period: baselines picked so the mock shows a realistic mix
+    M.baselines = { d_better_together: 3, d_behind_the_wheel: 7, d_meet_someone_new: 2, w_the_weekend_crew: 2, w_make_an_appearance: 3, w_garage_time: 0, m_rolling_together: 1, m_part_of_the_scene: 1 };
+  }
+  const done = k => live.some(l => l.handle === "olly" && l.rule === "challenge" && l.ref === "chal:" + k);
+  const challs = M.challenges.map(c => {
+    const prog = Math.max(0, (M.stats[c.stat] || 0) - (M.baselines[c.key] || 0));
+    return Object.assign({}, c, { progress: Math.min(c.target, prog), done: done(c.key) || prog >= c.target, period_start: "2026-12-03T14:00:00+10:00" });
+  });
+  const un = k => live.some(l => l.handle === "olly" && l.rule === "achievement" && l.ref === "ach:" + k);
+  const achs = M.achievements.map(a => {
+    const u = un(a.key) || (a.stat === "beta_member") || ((M.stats[a.stat] || 0) >= a.target && a.key !== "og");
+    return Object.assign({}, a, { progress: Math.min(a.target, M.stats[a.stat] || (a.stat === "beta_member" ? 1 : 0)), stat_now: M.stats[a.stat] || 0, unlocked_at: u ? "2026-12-01T08:00:00+10:00" : null });
+  });
+  const lv = MOCK_XP.levels.map(l => ({ level: l.level, name: l.name, at: l.at, perk: l.perk, lvl_base: [1, 10, 20, 30, 50][l.level - 1], lvl_count: [9, 10, 10, 20, 25][l.level - 1] }));
+  let base = lv[0]; lv.forEach(l => { if (xp >= l.at) base = l; });
+  const monthUsers = 3, monthRank = 1;   // mock: tester is the monthly leader -> Legend shows
+  const legend = xp > 0 && monthRank <= Math.max(1, Math.ceil(monthUsers * 0.01));
+  const next = lv.find(l => l.at > base.at) || null;
+  const band = { lvl_base: [1, 10, 20, 30, 50][base.level - 1], lvl_count: [9, 10, 10, 20, 25][base.level - 1] };
+  const step = next ? (next.at - base.at) / band.lvl_count : base.at / band.lvl_count || 1;
+  const lvlN = band.lvl_base + (next ? Math.min(band.lvl_count - 1, Math.floor((xp - base.at) / step)) : Math.floor((xp - base.at) / step));
+  const fresh = M.fresh.splice(0);
+  return Promise.resolve({
+    xp: xp,
+    rank: { rank: legend ? 6 : base.level, name: legend ? "Legend" : base.name, base_rank: base.level, base_name: base.name, legend: legend, level: lvlN, pct: legend ? 100 : Math.min(100, Math.floor(((xp - base.at - (lvlN - band.lvl_base) * step) / step) * 100)), at: base.at, next_at: next && next.at, next_name: next && next.name, perk: base.perk, month_xp: xp, month_rank: monthRank, month_users: monthUsers },
+    levels: lv, achievements: achs, unlocked: achs.filter(a => a.unlocked_at).length, active_total: achs.length,
+    challenges: challs, new: fresh, new_xp: fresh.reduce((a, x) => a + x.xp, 0), stats: M.stats
+  });
 }
 
 // ---- ADMIN (v0.9.4): Profile > Settings > Admin. Accordion of groups; each group is one entry in ADMIN_GROUPS with its own loader and renderer.
@@ -1841,7 +2050,7 @@ const ADMIN_GROUPS = [
       ${rs ? `<div class="cr-card cr-form"><p class="cr-card-title">New rule</p>${fld_("ru-new-key", "Key (a-z, 0-9, _)", "", 'autocapitalize="none"')}${fld_("ru-new-label", "Label", "")}${fld_("ru-new-xp", "XP", "", 'inputmode="numeric"')}${btn_("addrule", "", "Add rule")}</div>` : ""}` },
   { key: "levels", label: "Levels",
     load: async () => (await rpc("admin_levels")) || [],
-    body: ls => `<p class="cr-small">Tier names and the XP needed. Rookie starts at 0 and each tier needs more than the one before. Legend stays the monthly top 1%.</p>${msg_("levels")}
+    body: ls => `<p class="cr-small">Rank names and the XP needed. Rookie starts at 0 and each rank needs more than the one before. Legend stays the monthly top 1%.</p>${msg_("levels")}
       ${ls ? ls.map(l => `<div class="cr-card cr-form">${fld_("lv-" + l.level + "-name", "Tier " + l.level, l.name)}${fld_("lv-" + l.level + "-at", "XP needed", l.at, 'inputmode="numeric"' + (l.level === 1 ? " disabled" : ""))}${fld_("lv-" + l.level + "-perk", "Perk", l.perk)}</div>`).join("") + btn_("savelevels", "", "Save levels") : '<p class="cr-small">Loading\u2026</p>'}` },
   { key: "boards", label: "Leaderboards",
     load: async () => await rpc("admin_boards"),
@@ -1932,9 +2141,10 @@ async function adminDo(name, arg) {
       return done("rules", "Saved " + k + ".", "rules");
     }
     if (name === "savelevels") {
-      const ls = [1, 2, 3, 4].map(n => ({ level: n, name: gv("lv-" + n + "-name"), at: n === 1 ? 0 : gnum("lv-" + n + "-at", NaN), perk: gv("lv-" + n + "-perk") }));
+      const nums = (A_.levels || [1, 2, 3, 4, 5]).map(l => l.level || l);   // five ranks since v0.9.9.2 (Elite added)
+      const ls = nums.map(n => ({ level: n, name: gv("lv-" + n + "-name"), at: n === 1 ? 0 : gnum("lv-" + n + "-at", NaN), perk: gv("lv-" + n + "-perk") }));
       if (ls.some(l => l.name.length < 2 || isNaN(l.at))) { A_MSG.levels = "Every tier needs a name and a number."; return draw(); }
-      for (let i = 1; i < 4; i++) if (ls[i].at <= ls[i - 1].at) { A_MSG.levels = "Each tier needs more XP than the one before."; return draw(); }
+      for (let i = 1; i < ls.length; i++) if (ls[i].at <= ls[i - 1].at) { A_MSG.levels = "Each tier needs more XP than the one before."; return draw(); }
       await rpc("admin_save_levels", { p_levels: ls });
       return done("levels", "Levels saved.", "levels");
     }
@@ -2257,7 +2467,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.9.1.1';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.9.2';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2313,7 +2523,7 @@ function challengeCard(home) {
 function levelCard(extraChip) {
   const l = level();
   return `<div class="cr-card" ${act('sub','rewards')} style="cursor:pointer">
-    <div class="cr-row-between"><div><p class="cr-kicker">Tier ${l.n} of 5</p><p class="cr-card-title">${l.name}</p></div><span class="cr-chip">${extraChip || S.status}</span></div>
+    <div class="cr-row-between"><div><p class="cr-kicker">Tier ${l.n} of ${TIERS.length}</p><p class="cr-card-title">${l.name}</p></div><span class="cr-chip">${extraChip || S.status}</span></div>
     ${xpBar(l.pct, true)}<div class="cr-row-between cr-small"><span class="cr-xptext">${l.line}</span><span class="${/XP/.test(l.next) ? 'cr-xptext' : ''}">${l.next || 'Top tier'}</span></div></div>`;
 }
 
@@ -2446,7 +2656,7 @@ function vProfile() {
   const l = level();
   const A = achStats();
   return `${title('Profile')}
-  <div class="cr-card"><div class="cr-row-between"><div><p class="cr-kicker">Tier ${l.n} of 5</p><p class="cr-card-title">${l.name}</p></div><span style="display:flex;gap:6px"><span class="cr-chip cr-chip-hot">3-week streak</span><span class="cr-chip">${typeof ME !== 'undefined' && ME ? ME.handle : 'Kai D. (demo)'}</span></span></div>${xpBar(l.pct, true)}<p class="cr-small cr-xptext">${l.line}</p></div>
+  <div class="cr-card"><div class="cr-row-between"><div><p class="cr-kicker">Tier ${l.n} of ${TIERS.length}</p><p class="cr-card-title">${l.name}</p></div><span style="display:flex;gap:6px"><span class="cr-chip cr-chip-hot">3-week streak</span><span class="cr-chip">${typeof ME !== 'undefined' && ME ? ME.handle : 'Kai D. (demo)'}</span></span></div>${xpBar(l.pct, true)}<p class="cr-small cr-xptext">${l.line}</p></div>
   <div class="cr-stats">${ACH_GROUPS.map(g => `<button class="cr-stat" data-ach="${g.key}" ${act('sub','achievements',g.key)}><b>${A[g.key]}</b><span>${g.label}</span></button>`).join('')}</div>
   ${typeof garageHtml === 'function' ? garageHtml() : demoGarageHtml()}
   <div class="cr-card"><div class="cr-toggle"><div><div class="cr-toggle-label">Privacy zones</div><div class="cr-toggle-hint">${S.zones ? 'On. You are hidden at Home and Garage.' : 'Off (demo). You would show everywhere.'}</div></div>${sw('zones','',S.zones,'Privacy zones')}</div></div>
@@ -2514,7 +2724,7 @@ function vSub(d) {
   if (d.sub === 'rewards') {
     const l = level();
     return `${subHead('Back')}${title('Rewards')}
-    <div class="cr-card"><div class="cr-row-between"><div><p class="cr-kicker">Tier ${l.n} of 5</p><p class="cr-card-title">${l.name}</p></div><span class="cr-chip cr-xptext">${n0(S.xp)} XP</span></div>${xpBar(l.pct, true)}<div class="cr-row-between cr-small"><span class="cr-xptext">${l.line}</span><span class="${/XP/.test(l.next) ? 'cr-xptext' : ''}">${l.next || 'Top tier'}</span></div></div>
+    <div class="cr-card"><div class="cr-row-between"><div><p class="cr-kicker">Tier ${l.n} of ${TIERS.length}</p><p class="cr-card-title">${l.name}</p></div><span class="cr-chip cr-xptext">${n0(S.xp)} XP</span></div>${xpBar(l.pct, true)}<div class="cr-row-between cr-small"><span class="cr-xptext">${l.line}</span><span class="${/XP/.test(l.next) ? 'cr-xptext' : ''}">${l.next || 'Top tier'}</span></div></div>
     ${typeof xpLogHtml === 'function' ? xpLogHtml() : ''}
     <h2 class="cr-h2">Tier ladder</h2><div class="cr-ladder">${TIERS.map((t, i) => { const st = i + 1 < l.n ? 'done' : i + 1 === l.n ? 'now' : 'locked'; return `<div class="cr-rung" data-state="${st}"><span class="cr-rung-n">${i + 1}</span><div style="flex:1"><p class="cr-rung-name">${t.name} <em class="${t.at === Infinity || t.at === 0 ? '' : 'cr-xptext'}">${t.at === Infinity ? 'Top 1% each month' : t.at === 0 ? 'Start' : n0(t.at) + ' XP'}</em></p><p class="cr-small">${t.perk}</p></div><span class="cr-rung-flag">${st === 'done' ? '✓' : st === 'now' ? 'You' : 'Locked'}</span></div>`; }).join('')}</div>
     <h2 class="cr-h2">Rewards</h2><p class="cr-note">All rewards and values here are demo placeholders. Real deals would come from partner shops that pay to be listed.</p>
