@@ -1676,7 +1676,10 @@ function tick(pos) {
 // mock + fake: start cruising straight away so tests exercise the whole lifecycle
 if (MOCK && QS0.get("fake")) pickCar("Test car");
 // test/debug handle (mock builds only): lets the suite drive the lifecycle directly
-if (MOCK) window.__cruise = { s: CRUISE, start: cruiseStart, stop: cruiseStop, pause: cruisePause, resume: cruiseResume, gpsError: onGpsError, feedStop, feedStart, feedRestart };
+// v0.9.9.1.1 root-cause fix (live blank Home): every test hook lives inside this one MOCK guard. The old
+// unguarded `window.__cruise.join = ...` line after the blocks threw on live (no __cruise object), killing the
+// rest of the script: XP/S/cur/VIEWS never initialised and boot() never ran, so app views stayed blank.
+if (MOCK) window.__cruise = { s: CRUISE, start: cruiseStart, stop: cruiseStop, pause: cruisePause, resume: cruiseResume, gpsError: onGpsError, feedStop, feedStart, feedRestart, join: cruiseJoin, leave: cruiseLeave, remove: cruiseRemove, sessSync, sess: () => SESS };
 if (MOCK) window.__mockCruise = {   // test hook: simulate the other phones in the session
   join: (h, car) => {   // another cruiser joins MY cruise (I lead when I was solo)
     if (!MOCK_SESS) MOCK_SESS = { id: "s1", members: [{ handle: "olly", car: CRUISE.car || "Test car", leader: true, me: true }] };
@@ -1685,7 +1688,6 @@ if (MOCK) window.__mockCruise = {   // test hook: simulate the other phones in t
   leave: h => { if (!MOCK_SESS) return; MOCK_SESS.members = MOCK_SESS.members.filter(m => m.handle !== h); if (!MOCK_SESS.members.length) MOCK_SESS = null; else if (!MOCK_SESS.members.some(m => m.leader)) MOCK_SESS.members[0].leader = true; },
   end: () => { MOCK_SESS = null; }
 };
-window.__cruise.join = cruiseJoin; window.__cruise.leave = cruiseLeave; window.__cruise.remove = cruiseRemove; window.__cruise.sessSync = sessSync; window.__cruise.sess = () => SESS;
 
 // ---- XP (v0.9.4). All XP lives on the server: one ledger, written only by award_xp(). The app never keeps its own total. ----
 const XP = { ok: false, log: [], boards: [], boardsAt: 0, board: 0, rows: null, busy: false };
@@ -2255,7 +2257,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.9.1';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.9.1.1';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
