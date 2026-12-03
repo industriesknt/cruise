@@ -120,6 +120,9 @@ h1, h2, .cr-card-title, .cr-tab-label, .cr-btn, .cr-kicker, .cr-chip { font-fami
 .cr-tabbar { flex: none; box-sizing: border-box; --lime:#45c8ff; --lime-rgb:69,200,255; --line:rgba(69,200,255,.38); --bgbase:#07090b; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 8px 8px calc(12px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(180deg, color-mix(in srgb, var(--bgbase) 82%, transparent), var(--bgbase)); border-top: 1px solid #1c2420; }
 .cr-tab { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 0 6px; border-radius: 16px; color: #8d998c; background: none; border: 1px solid transparent; font-family: inherit; cursor: pointer; min-width: 0; }
 .cr-tab svg { width: 22px; height: 22px; }
+.cr-tab[hidden] { display: none; }
+.cr-tabbar.six { grid-template-columns: repeat(6, 1fr); gap: 1px; padding-left: 4px; padding-right: 4px; }
+.cr-tabbar.six .cr-tab-label { font-size: 8px; letter-spacing: 0; }
 .cr-tab-label { font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
 .cr-tab.active { color: var(--lime); background: rgba(var(--lime-rgb),.1); border-color: var(--line); box-shadow: 0 0 14px rgba(var(--lime-rgb),.25); }
 
@@ -495,6 +498,19 @@ button.cr-crew-row { cursor:pointer; }
 .cr-cc-pop .cr-evrow-img { width:84px; height:100%; }
 .cr-cc-pop .cr-evrow-body { padding:6px 6px 6px 0; gap:1px; }
 .cr-cc-pop .cr-small { font-size:11px; line-height:1.2; color:var(--muted, #9aa7b2); }
+/* v0.9.8: every garage card is the one fixed S14-card size, photo or not - the image fills a set box instead of sizing the card */
+.cr-cc-garage { height:78px; box-sizing:border-box; }
+.cr-cc-garage .cr-cc-main { min-height:0; }
+.cr-cc-garage .cr-evrow-img { width:96px; height:100%; min-height:0; object-fit:cover; }
+/* v0.9.8 cover crop editor: one fixed box (the card's 96x78 slot), blurred tinted fill behind the photo */
+#cropview { position:fixed; inset:0; z-index:150; background:#04070a; display:flex; align-items:center; justify-content:center; font-family:Inter,Arial,sans-serif; color:#eaf2f8; --lime:#45c8ff; --lime-rgb:69,200,255; --lime-deep:#1b7fc0; --line:rgba(69,200,255,.38); --ink:#eaf2f8; --card:#0b1016; --off:#ff5c5c; }   /* overlays sit outside .cr-app, so they carry the same theme vars (same pattern as #pview) */
+#cropview, #cropview * { box-sizing:border-box; }
+#cropview .cr-small { color:#9aa7b2; margin:0; text-align:center; }
+.cr-crop-wrap { display:flex; flex-direction:column; gap:12px; align-items:center; width:min(340px, calc(100vw - 48px)); }
+.cr-crop-stage { position:relative; width:100%; aspect-ratio:96/78; overflow:hidden; border-radius:12px; border:1px solid rgba(69,200,255,.38); background:#05080b; touch-action:none; }
+.cr-crop-bg { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:blur(18px) brightness(.5); transform:scale(1.2); }
+.cr-crop-img { position:absolute; max-width:none; max-height:none; user-select:none; -webkit-user-select:none; -webkit-user-drag:none; }
+.cr-crop-bar { display:flex; gap:8px; width:100%; align-items:center; }
 .cr-ububbles { display:flex; gap:8px; }
 .cr-ububbles .cr-btn { flex:1; min-width:0; padding:10px 8px; white-space:nowrap; }
 .cr-nrow { display:flex; align-items:center; gap:10px; padding:10px 14px; }
@@ -567,6 +583,7 @@ button.cr-crew-row { cursor:pointer; }
     <section id="view-home" class="cr-screen active"></section>
     <section id="view-clubs" class="cr-screen"></section>
     <section id="view-profile" class="cr-screen"></section>
+    <section id="view-admin" class="cr-screen"></section>
     <section id="view-sub" class="cr-screen"></section>
     <footer class="cr-foot"><p id="status" class="cr-small" style="text-align:center">Not cruising yet.</p><span class="cr-foot-note">Map, your location and Nearby right now are live. Events, clubs, XP, rewards, host and scan are demo content. No real accounts, payments or texts.</span></footer>
   </main>
@@ -580,6 +597,7 @@ button.cr-crew-row { cursor:pointer; }
     <button class="cr-tab active" data-view="view-home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span class="cr-tab-label">Home</span></button>
     <button class="cr-tab" data-view="view-clubs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2.5"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M15.5 15.5c2.8.3 5 1.9 5 4.5"/></svg><span class="cr-tab-label">Clubs</span></button>
     <button class="cr-tab" data-view="view-profile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg><span class="cr-tab-label">Profile</span></button>
+    <button class="cr-tab" id="admintab" data-view="view-admin" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg><span class="cr-tab-label">Admin</span></button>
   </nav>
 
 </div>
@@ -1207,7 +1225,6 @@ async function deletePhoto(id) {
 function betaSub(d) {
   { const sx = socialSub(d); if (sx != null) return sx; }
   if (d.sub === "boards") return boardsScreenHtml();
-  if (d.sub === "admin") return adminScreenHtml() || (subHead("Back") + '<p class="cr-note">Not available.</p>');
   if (d.sub === "editcar") {
     const c = MY_CARS.find(x => String(x.id) === d.arg);
     if (!c) return subHead("Back") + '<p class="cr-note">That car is not in your garage any more.</p>';
@@ -1240,13 +1257,85 @@ function pvOpen(carId, i) {
   if (PV.ro) el.querySelector('[data-act=pvdel]').hidden = true;
   const tr = el.querySelector(".cr-pv-track");
   tr.scrollLeft = i * tr.clientWidth;
-  const upd = () => { const k = pvIndex(); document.getElementById("pv-n").textContent = (k + 1) + " / " + l.length; document.getElementById("pv-cover").hidden = PV.ro || !!(l[k] && l[k].is_cover); };
+  const upd = () => { const k = pvIndex(); document.getElementById("pv-n").textContent = (k + 1) + " / " + l.length; const cb = document.getElementById("pv-cover"); cb.hidden = PV.ro; cb.textContent = l[k] && l[k].is_cover ? "Adjust cover" : "Make cover"; };
   tr.addEventListener("scroll", () => { clearTimeout(PV.t); PV.t = setTimeout(upd, 60); }, { passive: true });
   upd();
 }
 const pvIndex = () => { const tr = document.querySelector("#pview .cr-pv-track"); return tr ? Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)) : 0; };
 function pvClose() { const el = document.getElementById("pview"); if (el) { el.hidden = true; el.innerHTML = ""; } PV = null; draw(); }
-async function pvCover() { const l = PHOTOS[PV.carId] || [], p = l[pvIndex()]; if (p && await setCoverPhoto(p.id)) pvOpen(PV.carId, pvIndex()); }
+// ---- cover crop editor (v0.9.8): one fixed "allowed" cover shape - the garage card's image slot (96x78, saved at 10x).
+// Pinch, drag or scroll to frame the photo; zoom right out for the blurred tinted fill; tick to save. The framed pixels
+// replace the photo's file (new path, same row), so the cover is the same shape everywhere it shows, for everyone. ----
+const COVER_BOX = { w: 96, h: 78 }, COVER_OUT = 10;   // 96x78 slot, saved as a 960x780 JPEG
+function cropCover(p) {
+  return new Promise(resolve => {
+    const gone = document.getElementById("cropview"); if (gone) gone.remove();
+    const el = document.createElement("div"); el.id = "cropview";
+    const url = photoUrl(p);
+    el.innerHTML = `<div class="cr-crop-wrap"><div class="cr-crop-stage"><img class="cr-crop-bg" alt="" src="${url}"><img class="cr-crop-img" alt="" src="${url}"></div><p class="cr-small">Drag to move \u00b7 pinch or scroll to zoom \u00b7 zoom right out for the blurred fill</p><div class="cr-crop-bar"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="out" aria-label="Zoom out">\u2212</button><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="in" aria-label="Zoom in">+</button><span style="flex:1"></span><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="cancel">Cancel</button><button class="cr-btn cr-btn-sm" data-crop="ok" aria-label="Use this cover">\u2713</button></div></div>`;
+    document.body.appendChild(el);
+    const stage = el.querySelector(".cr-crop-stage"), img = el.querySelector(".cr-crop-img");
+    const done = v => { el.remove(); resolve(v); };
+    img.decode().then(() => {
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      if (!iw || !ih) { say("That photo could not be read."); return done(null); }
+      const stW = () => stage.clientWidth || 340, stH = () => stage.clientHeight || 276;
+      const coverS = () => Math.max(stW() / iw, stH() / ih), fitS = () => Math.min(stW() / iw, stH() / ih);
+      let s = coverS(), ox = 0, oy = 0;
+      const paint = () => {
+        s = Math.max(fitS() * 0.9, Math.min(coverS() * 6, s));   // zoom-out allowed past the edges; the blurred fill shows behind
+        ox = Math.max(-stW() * 0.75, Math.min(stW() * 0.75, ox));
+        oy = Math.max(-stH() * 0.75, Math.min(stH() * 0.75, oy));
+        img.style.width = iw * s + "px"; img.style.height = ih * s + "px";
+        img.style.left = (stW() / 2 + ox - iw * s / 2) + "px"; img.style.top = (stH() / 2 + oy - ih * s / 2) + "px";
+      };
+      paint();
+      const pts = new Map(); let pinch0 = 0, s0 = 1;
+      stage.addEventListener("pointerdown", e => { e.preventDefault(); if (stage.setPointerCapture) stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const a = [...pts.values()]; pinch0 = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) || 1; s0 = s; } });
+      stage.addEventListener("pointermove", e => {
+        const prev = pts.get(e.pointerId); if (!prev) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+        if (pts.size === 1) { ox += e.clientX - prev[0]; oy += e.clientY - prev[1]; }
+        else if (pts.size === 2 && pinch0) { const a = [...pts.values()]; s = s0 * Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / pinch0; }
+        paint();
+      });
+      const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0; };
+      stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
+      stage.addEventListener("wheel", e => { e.preventDefault(); s *= e.deltaY < 0 ? 1.08 : 1 / 1.08; paint(); }, { passive: false });
+      el.querySelector("[data-crop=in]").addEventListener("click", () => { s *= 1.15; paint(); });
+      el.querySelector("[data-crop=out]").addEventListener("click", () => { s /= 1.15; paint(); });
+      el.querySelector("[data-crop=cancel]").addEventListener("click", () => done(null));
+      el.querySelector("[data-crop=ok]").addEventListener("click", () => {
+        const W = COVER_BOX.w * COVER_OUT, H = COVER_BOX.h * COVER_OUT, q = W / stW();
+        const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const x = cv.getContext("2d");
+        const tw = 64, th = Math.round(64 * H / W), tc = document.createElement("canvas"); tc.width = tw; tc.height = th;
+        const tx = tc.getContext("2d"), cs = Math.max(tw / iw, th / ih);   // blurred tinted fill: tiny cover draw smoothed back up, then darkened
+        tx.drawImage(img, (tw - iw * cs) / 2, (th - ih * cs) / 2, iw * cs, ih * cs);
+        x.drawImage(tc, 0, 0, W, H);
+        x.fillStyle = "rgba(4,10,16,.45)"; x.fillRect(0, 0, W, H);
+        x.setTransform(q * s, 0, 0, q * s, W / 2 + q * ox - q * s * iw / 2, H / 2 + q * oy - q * s * ih / 2);
+        x.drawImage(img, 0, 0);
+        cv.toBlob(b => { if (b) done(b); else { say("Could not save that crop."); done(null); } }, "image/jpeg", 0.85);
+      });
+    }).catch(() => { say("That photo could not be read."); done(null); });
+  });
+}
+async function applyCoverCrop(p, blob) {
+  const uid = SESSION.uid, name = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(36).slice(2)) + ".jpg", path = uid + "/" + p.car_id + "/" + name;
+  let url = null;
+  if (MOCK) url = URL.createObjectURL(blob); else await storageCall("POST", "garage-photos/" + path, blob, "image/jpeg");
+  try { await api("PATCH", "garage_photos?id=eq." + p.id, { path }); }   // new path: the old URL is cached immutable, never reuse it
+  catch (e) { if (!MOCK) await deleteFiles([path]).catch(() => {}); throw e; }   // no orphan file if the row update is refused
+  if (!MOCK) await deleteFiles([p.path]).catch(() => {});
+  p.path = path; if (url) p.url = url; else delete p.url;
+}
+async function pvCover() {
+  const l = PHOTOS[PV.carId] || [], p = l[pvIndex()]; if (!p) return;
+  const blob = await cropCover(p); if (!blob) return;   // cancelled: nothing changes
+  say("Saving cover\u2026");
+  try { await applyCoverCrop(p, blob); } catch (e) { say(e.message); return; }
+  if (p.is_cover) { pvOpen(PV.carId, pvIndex()); draw(); return; }
+  if (await setCoverPhoto(p.id)) pvOpen(PV.carId, pvIndex());
+}
 async function pvDelete() {
   const carId = PV.carId, k = pvIndex(), p = (PHOTOS[carId] || [])[k];
   if (!p || !confirm("Delete this photo?")) return;
@@ -1644,7 +1733,7 @@ async function loadAdminGroup(k, force) {
     A_[k] = await groupOf(k).load();
   } catch (e) { if (/not_admin/.test(e.message)) { IS_ADMIN = false; adminClear(); } else A_ERR[k] = "Could not load this section."; }
   A_BUSY[k] = false;
-  if (typeof cur !== "undefined" && cur.sub === "admin") draw();
+  if (typeof cur !== "undefined" && cur.v === "view-admin" && !cur.sub) draw();
 }
 function adminClear() { Object.keys(A_).forEach(k => delete A_[k]); ADMIN_USER = null; ADMIN_UD = null; ADMIN_OPEN = "overview"; }
 function toggleAdminGroup(k) {
@@ -1681,7 +1770,7 @@ function adminScreenHtml() {
   if (!IS_ADMIN) return null;   // non-admins never get admin markup
   if (ADMIN_USER) return adminUserHtml();
   if (ADMIN_OPEN && A_[ADMIN_OPEN] === undefined && !A_BUSY[ADMIN_OPEN]) setTimeout(() => loadAdminGroup(ADMIN_OPEN, false), 0);
-  return `${subHead("Settings")}<div id="admin-section"><div class="cr-row-between"><h2 class="cr-h2" style="margin:0">Admin</h2><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="adminrefresh">${ADMIN_OPEN && A_BUSY[ADMIN_OPEN] ? "Loading\u2026" : "Refresh"}</button></div>
+  return `<div id="admin-section"><div class="cr-row-between"><h2 class="cr-h2" style="margin:0">Admin</h2><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="adminrefresh">${ADMIN_OPEN && A_BUSY[ADMIN_OPEN] ? "Loading\u2026" : "Refresh"}</button></div>
   ${ADMIN_GROUPS.map(g => `<div class="cr-acc" data-open="${ADMIN_OPEN === g.key}" data-group="${g.key}"><button class="cr-acc-head" aria-expanded="${ADMIN_OPEN === g.key}" data-act="admingroup" data-arg="${g.key}"><span>${g.label}</span><span class="cr-chev">\u203a</span></button>${ADMIN_OPEN === g.key ? `<div class="cr-acc-body">${g.body(A_[g.key])}${A_ERR[g.key] ? `<p class="cr-small">${esc(A_ERR[g.key])}</p>` : ""}</div>` : ""}</div>`).join("")}</div>`;
 }
 
@@ -1997,7 +2086,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.7';   // sixth shipped build in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > this one
+const BETA_VERSION = '0.9.8';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2068,8 +2157,8 @@ function vHome() {
   <h2 class="cr-h2">Nearby right now</h2>
   <div id="nearby" class="cr-hscroll"></div>
   <div class="cr-stats">
-    <button class="cr-stat" ${act('tab','view-events')}><b>${18 + Object.keys(S.joined).length}</b><span>Meets</span></button>
-    <button class="cr-stat" ${act('tab','view-profile')}><b>${42 + Math.max(0, S.challenge - 3)}</b><span>Discoveries</span></button>
+    <button class="cr-stat" ${act('tab','view-events')}><b>${achStats().meets}</b><span>Meets</span></button>
+    <button class="cr-stat" ${act('tab','view-profile')}><b>${achStats().discoveries}</b><span>Discoveries</span></button>
     <button class="cr-stat" ${act('tab','view-clubs')}><b>${clubsN}</b><span>Clubs</span></button>
   </div>`;
 }
@@ -2148,18 +2237,42 @@ function demoGarageHtml() {
   ${S.extra.map(c => `<div class="cr-evrow">${scene('lot','cr-evrow-img')}<div class="cr-evrow-body"><span class="cr-evlabel">${c.plate}</span><p class="cr-evname">${c.model}</p><p class="cr-small">Just added (demo)</p></div></div>`).join('')}
   <p class="cr-note">Pick the car you are driving before you go live. Each car gets its own mods list and history.</p>`;
 }
+// ---- ACHIEVEMENTS: one source for the numbers (Profile tiles, Home tiles, this page) and one table for the levels ----
+// Numbers are the app's own state today (demo content until the real backend records meets, spots and convoys).
+const REGIONS = [['Brisbane', 28, 45], ['Logan', 16, 20], ['Gold Coast', 9, 35]];
+const ACH_GROUPS = [
+  { key: 'meets', label: 'Meets', unit: 'meets attended', levels: [['Regular', 10], ['Local', 25], ['Veteran', 50], ['Legend', 100]] },
+  { key: 'discoveries', label: 'Discoveries', unit: 'locations discovered', levels: [['Explorer', 50], ['Scout', 100], ['Pathfinder', 200], ['Trailblazer', 400]] },
+  { key: 'convoys', label: 'Convoys', unit: 'convoys joined', levels: [['First convoy', 1], ['Regular', 10], ['Road captain', 25], ['Convoy legend', 50]] }
+];
+const BADGES = [['Explorer', 'Discover 50 locations', '42 / 50 discovered'], ['Night Shift', 'Attend 10 evening meets', '7 / 10 evening meets'], ['Crew Leader', 'Host 10 cruises', '3 / 10 cruises hosted'], ['Photogenic', 'Visit 20 photo spots', '15 / 20 photo spots']];
+function achStats() {
+  return { meets: 18 + Object.keys(S.joined).length, discoveries: REGIONS.reduce((n, r) => n + r[1] + (S.spots[r[0]] || 0), 0), convoys: 12 };
+}
+function achGroupHtml(g, A) {
+  const v = A[g.key], next = g.levels.find(l => v < l[1]), done = g.levels.filter(l => v >= l[1]);
+  return `<div class="cr-card" data-group="${g.key}"><div class="cr-row-between"><p class="cr-card-title">${g.label}</p><span class="cr-chip">${v} ${g.unit}</span></div>
+    ${next ? `<p class="cr-small">Next level: <b style="color:#fff">${next[0]}</b> at ${next[1]} (${next[1] - v} to go)</p>${xpBar(Math.round(v / next[1] * 100))}` : `<p class="cr-small">Top level reached.</p>${xpBar(100)}`}
+    <p class="cr-small" style="margin-top:6px">${done.length ? 'Unlocked: ' + done.map(l => `<span class="cr-chip" data-unlocked="1">${l[0]}</span>`).join(' ') : 'Nothing unlocked yet.'}</p></div>`;
+}
+function vAchievements() {
+  const A = achStats();
+  return `${subHead('Back')}${title('Achievements')}
+  <div class="cr-stats">${ACH_GROUPS.map(g => `<div class="cr-stat"><b>${A[g.key]}</b><span>${g.label}</span></div>`).join('')}</div>
+  ${ACH_GROUPS.map(g => achGroupHtml(g, A)).join('')}
+  <h2 class="cr-h2">Regions explored</h2>
+  <div class="cr-card">${REGIONS.map(r => { const got = r[1] + (S.spots[r[0]] || 0); return `<div style="margin-bottom:10px"><div class="cr-row-between cr-small"><span>${r[0]}</span><span>${got}/${r[2]} discovered</span></div>${xpBar(Math.round(got / r[2] * 100))}${got < r[2] ? `<button class="cr-link" ${act('spot', r[0])}>+ Discover a spot (demo)</button>` : ''}</div>`; }).join('')}</div>
+  <h2 class="cr-h2">Badges</h2>
+  <div class="cr-badges">${BADGES.map(b => `<button class="cr-badge" ${act('badge', b[0])}><svg viewBox="0 0 24 24">${IC.trophy}</svg><b>${b[0]}</b><span>${S.badge === b[0] ? b[2] : b[1]}</span></button>`).join('')}</div>
+  <p class="cr-note">XP rewards exploring and showing up, never speed or dangerous driving.</p>`;
+}
 function vProfile() {
   const l = level();
-  const regions = [['Brisbane',28,45],['Logan',16,20],['Gold Coast',9,35]];
-  const badges = [['Explorer','Discover 50 locations','42 / 50 discovered'],['Night Shift','Attend 10 evening meets','7 / 10 evening meets'],['Crew Leader','Host 10 cruises','3 / 10 cruises hosted'],['Photogenic','Visit 20 photo spots','15 / 20 photo spots']];
+  const A = achStats();
   return `${title('Profile')}
   <div class="cr-card"><div class="cr-row-between"><div><p class="cr-kicker">Tier ${l.n} of 5</p><p class="cr-card-title">${l.name}</p></div><span style="display:flex;gap:6px"><span class="cr-chip cr-chip-hot">3-week streak</span><span class="cr-chip">${typeof ME !== 'undefined' && ME ? ME.handle : 'Kai D. (demo)'}</span></span></div>${xpBar(l.pct, true)}<p class="cr-small cr-xptext">${l.line}</p></div>
-  <div class="cr-stats"><div class="cr-stat"><b>${18 + Object.keys(S.joined).length}</b><span>Meets</span></div><div class="cr-stat"><b>${42 + Math.max(0, S.challenge - 3)}</b><span>Discoveries</span></div><div class="cr-stat"><b>12</b><span>Convoys</span></div></div>
+  <div class="cr-stats">${ACH_GROUPS.map(g => `<button class="cr-stat" data-ach="${g.key}" ${act('sub','achievements',g.key)}><b>${A[g.key]}</b><span>${g.label}</span></button>`).join('')}</div>
   ${typeof garageHtml === 'function' ? garageHtml() : demoGarageHtml()}
-  <h2 class="cr-h2">Regions explored</h2>
-  <div class="cr-card">${regions.map(r => { const got = r[1] + (S.spots[r[0]] || 0); return `<div style="margin-bottom:10px"><div class="cr-row-between cr-small"><span>${r[0]}</span><span>${got}/${r[2]} discovered</span></div>${xpBar(Math.round(got / r[2] * 100))}${got < r[2] ? `<button class="cr-link" ${act('spot',r[0])}>+ Discover a spot (demo)</button>` : ''}</div>`; }).join('')}</div>
-  <h2 class="cr-h2">Achievements</h2>
-  <div class="cr-badges">${badges.map(b => `<button class="cr-badge" ${act('badge',b[0])}><svg viewBox="0 0 24 24">${IC.trophy}</svg><b>${b[0]}</b><span>${S.badge === b[0] ? b[2] : b[1]}</span></button>`).join('')}</div>
   <div class="cr-card"><div class="cr-toggle"><div><div class="cr-toggle-label">Privacy zones</div><div class="cr-toggle-hint">${S.zones ? 'On. You are hidden at Home and Garage.' : 'Off (demo). You would show everywhere.'}</div></div>${sw('zones','',S.zones,'Privacy zones')}</div></div>
   <div class="cr-card"><p class="cr-card-title">Your visibility</p><div class="cr-pills">${['Open to cruise','Friends only','Ghost mode'].map(v => `<button class="cr-pill" aria-pressed="${S.status === v}" ${act('status',v)}>${v}</button>`).join('')}</div></div>
   <button class="cr-card cr-hostlink" ${act('sub','rewards')}><div><p class="cr-card-title">Tiers and rewards</p><p class="cr-small">${l.name} · see what each tier unlocks</p></div><span class="cr-chev">›</span></button>
@@ -2234,7 +2347,8 @@ function vSub(d) {
     ${VOUCHERS.map(g => `<p class="cr-kicker" style="margin-top:6px">${g[0]}</p>${g[1].map(it => `<div class="cr-card"><div class="cr-row-between"><p class="cr-card-title">${it[0]}</p><span class="cr-chip">TBC XP</span></div><p class="cr-small">${it[1]}</p></div>`).join('')}`).join('')}
     <p class="cr-note">Legend goes to the top 1% of XP earned each month, so it resets monthly. XP rewards exploring and showing up, never speed.</p>`;
   }
-  if (d.sub === 'settings') return `${subHead('Back')}${title('Settings')}${typeof IS_ADMIN !== 'undefined' && IS_ADMIN ? `<button class="cr-card cr-hostlink" id="admin-row" ${act('sub','admin')}><div><p class="cr-card-title">Admin</p><p class="cr-small">Overview · Users · XP · Boards</p></div><span class="cr-chev">›</span></button>` : ''}<h2 class="cr-h2">About</h2><div class="cr-card"><p class="cr-card-title">Cruise (test build)</p><p class="cr-small">Map, your location and Nearby right now are live. Events, clubs, XP, rewards, host plans and scanning are demo content. No real accounts, payments or texts.</p></div>
+  if (d.sub === 'achievements') return vAchievements();
+  if (d.sub === 'settings') return `${subHead('Back')}${title('Settings')}<h2 class="cr-h2">About</h2><div class="cr-card"><p class="cr-card-title">Cruise (test build)</p><p class="cr-small">Map, your location and Nearby right now are live. Events, clubs, XP, rewards, host plans and scanning are demo content. No real accounts, payments or texts.</p></div>
   <h2 class="cr-h2">Map Data &amp; Licences</h2><div class="cr-card" style="gap:8px"><p class="cr-small">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" style="color:var(--lime)">OpenStreetMap contributors</a>, used under the Open Database Licence (ODbL 1.0).</p><p class="cr-small">Map tiles and styles: OpenFreeMap / OpenMapTiles. Rendering: MapLibre GL JS.</p><p class="cr-small">Cruise's own data (accounts, cars, garages, XP, meets, privacy zones) is collected and stored independently of OpenStreetMap data.</p><p class="cr-small">Fonts: Orbitron and Inter (SIL Open Font Licence 1.1).</p></div>`;
   return '';
 }
@@ -2242,7 +2356,7 @@ S.hostForm = {name:'Friday Night Lights Vol. 9', when:'Sat 19 Dec, 7:00 pm', whe
 
 // ---- navigation + draw ----
 let cur = {v:'view-home'}, navStack = [];
-const VIEWS = {'view-home':vHome,'view-events':vEvents,'view-clubs':vClubs,'view-profile':vProfile};
+const VIEWS = {'view-home':vHome,'view-events':vEvents,'view-clubs':vClubs,'view-profile':vProfile,'view-admin':() => (typeof adminScreenHtml === 'function' && adminScreenHtml()) || '<p class="cr-note">Not available.</p>'};
 function paintNearby() {
   const el = $('#nearby'); if (!el) return;
   el.innerHTML = '';
@@ -2690,7 +2804,14 @@ function carInit(root) {
   view.addEventListener('click', e => { if (sup) { e.preventDefault(); e.stopPropagation(); } }, true);   // a drag must not also open the card
   carTimers.push(setInterval(() => { if (Date.now() < hold || busy || !car.isConnected) return; slide(1); }, 5000));
 }
+function adminTabSync() {   // the Admin tab exists only for admin accounts (server decides via is_admin; the client just shows or hides it)
+  const on = typeof IS_ADMIN !== 'undefined' && IS_ADMIN, t = document.getElementById('admintab');
+  if (t) t.hidden = !on;
+  document.querySelector('.cr-tabbar').classList.toggle('six', on);
+  if (!on && cur && cur.v === 'view-admin') cur = { v: 'view-home' };   // lost admin (or signed out) while on the tab: back to Home
+}
 function draw() {
+  adminTabSync();
   const l = level();
   const tabView = cur.sub ? cur.tab : cur.v;
   document.querySelectorAll('.cr-tab').forEach(b => b.classList.toggle('active', b.dataset.view === tabView));
