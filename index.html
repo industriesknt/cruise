@@ -597,11 +597,44 @@ const REFRESH_MS = 5000;      // server share + nearby fetch cadence (Olly: ever
 // Map styles: OpenFreeMap public instance, free, no key, attribution auto-added by MapLibre
 const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/dark";   // build 8: Navy Slate restyle (Olly picked mock-up B); applyTheme() in port.js recolours it. Name kept so every map shares one constant.
 const STYLE_DARK  = "https://tiles.openfreemap.org/styles/dark";
-const CRUISE_ZOOM = 17.2;      // Olly 2:01: "get rid of that 10%" — back to the original street level
-const CRUISE_PITCH = 0;        // plain cruising stays birds-eye, straight down
-const NAV_PITCH = 40;          // build 8 (Olly 9:18pm): slight Waze-style tilt ONLY while navigating a route
+// ===== DRIVING CAMERA (v0.9.7): every number that sets the feel lives in this one object. Tuned by eye from Olly's Waze and Google Maps recordings; confirm on the phone. =====
+const CAM = {
+  // normal view (stopped, or you dragged the map): the original flat street-level follow
+  idleZoom: 17.2, idlePitch: 0, idleAnchor: 0.12,
+  // drive view (auto): tilted, close, car low on screen
+  driveZoom: 17.0,      // zoom while driving slowly (higher = closer)
+  zoomOutMax: 0.8,      // extra zoom levels it eases OUT between slowMs and fastMs
+  slowMs: 4,            // m/s: at or below this the drive zoom stays at driveZoom
+  fastMs: 25,           // m/s: at or above this the zoom is fully eased out (25 = 90 km/h)
+  drivePitch: 55,       // degrees of tilt (Waze about 45, Google Maps nav about 60)
+  driveAnchor: 0.33,    // car sits this far below centre (0.33 = about 83% down the map)
+  // auto switch
+  driveOnMs: 4,         // m/s (14 km/h) held for driveOnSec switches to the drive view
+  driveOnSec: 3,
+  driveOffMs: 1,        // m/s (3.6 km/h) held for driveOffSec switches back to the normal view
+  driveOffSec: 20,
+  // easing, per animation frame (smaller = lazier)
+  zoomEase: 0.04, pitchEase: 0.08, anchorEase: 0.06,
+  glideLag: 1.15,       // glide lasts this much longer than the last fix gap, so a slightly late fix never leaves the car standing still
+  glideMinMs: 700, glideMaxMs: 2200   // the car glides between GPS fixes over the time since the last fix, within these limits, so it never stops and jumps
+};
+const CRUISE_ZOOM = CAM.idleZoom;      // Olly 2:01: "get rid of that 10%" — back to the original street level
+const CRUISE_PITCH = CAM.idlePitch;        // plain cruising stays birds-eye, straight down
+const NAV_PITCH = CAM.drivePitch;          // build 8 (Olly 9:18pm): slight Waze-style tilt ONLY while navigating a route
 const navIn = () => typeof navOn === "function" && navOn();   // navigating = a route is set AND the cruise is live. A route alone is only a preview.
 let camPitch = 0;
+let zoomOwned = false, zoomApplied = null;
+let DRIVE = false, curSpeed = 0, camZoom = CAM.idleZoom, camAnchor = CAM.idleAnchor, driveSince = 0, stopSince = 0;
+const driving = () => DRIVE || navIn();   // the drive view: automatic from speed, or whenever a route is being navigated
+const zoomForSpeed = v => !driving() ? CAM.idleZoom : CAM.driveZoom - CAM.zoomOutMax * Math.min(1, Math.max(0, ((v || 0) - CAM.slowMs) / (CAM.fastMs - CAM.slowMs)));
+const pitchTarget = () => driving() ? CAM.drivePitch : CAM.idlePitch;
+const anchorTarget = () => driving() ? CAM.driveAnchor : CAM.idleAnchor;
+function driveStep() {   // called on every GPS fix: auto switch between the normal view and the drive view
+  const now = Date.now();
+  if (curSpeed >= CAM.driveOnMs) { stopSince = 0; if (!driveSince) driveSince = now; if (!DRIVE && now - driveSince >= CAM.driveOnSec * 1000) DRIVE = true; }
+  else { driveSince = 0; if (curSpeed <= CAM.driveOffMs) { if (!stopSince) stopSince = now; if (DRIVE && now - stopSince >= CAM.driveOffSec * 1000) DRIVE = false; } else stopSince = 0; }
+}
+function driveReset() { DRIVE = false; curSpeed = 0; driveSince = stopSince = 0; }
 
 
 // ---- shell height (item 2) ----
@@ -704,9 +737,9 @@ const recenterBtn = document.getElementById("recenter");
 // (The old order computed the centre at the previous zoom, which put the dot kilometres off-screen when snapping from a zoomed-out route overview.)
 // Tilt makes the screen-to-ground shift non-linear, so a few correction passes converge to under 1px.
 function snapToDriver(lat, lon, bearing) {
-  camPitch = navIn() ? NAV_PITCH : 0;
-  map.jumpTo({ center: [lon, lat], zoom: CRUISE_ZOOM, bearing: bearing, pitch: camPitch });
-  const el = map.getContainer(), cx = el.clientWidth / 2, cy = el.clientHeight / 2, ty = el.clientHeight * (0.5 + DOT_ANCHOR);
+  camPitch = pitchTarget(); camZoom = zoomForSpeed(curSpeed); camAnchor = anchorTarget(); zoomOwned = driving(); zoomApplied = zoomOwned ? camZoom : null;
+  map.jumpTo({ center: [lon, lat], zoom: camZoom, bearing: bearing, pitch: camPitch });
+  const el = map.getContainer(), cx = el.clientWidth / 2, cy = el.clientHeight / 2, ty = el.clientHeight * (0.5 + camAnchor);
   for (let i = 0; i < 5; i++) {
     const p = map.project([lon, lat]);
     const c = map.unproject([cx - (cx - p.x), cy - (ty - p.y)]);
@@ -717,6 +750,7 @@ let userFree = false;
 function setUserFree(v) { userFree = v; recenterBtn.hidden = !v; }
 const userTookCamera = e => e.originalEvent && hasFix && (typeof DEST === "undefined" || !DEST || navIn());
 map.on("dragstart", e => { if (userTookCamera(e)) setUserFree(true); });
+map.on("dragend", e => { if (e.originalEvent && userFree && !navIn()) { camPitch = 0; map.easeTo({ pitch: 0, duration: 700 }); } });   // dragged away: back to the normal flat view; Recenter returns to follow (and the drive view if still driving)
 map.on("zoomstart", e => { if (userTookCamera(e)) setUserFree(true); });
 recenterBtn.addEventListener("click", () => {
   setUserFree(false);
@@ -739,7 +773,8 @@ function fmtDist(m) {
 // smooth own dot: interpolate between GPS fixes (~1s apart) so it glides instead of jumping
 const meSm = { lat: -27.6839, lon: 153.0341, sLat: 0, sLon: 0, tLat: 0, tLon: 0, from: 0, dur: 1000, raf: 0 };
 let curHeading = null, camBearing = 0;
-const DOT_ANCHOR = 0.12;   // Olly 1:29: dot anchored ~62% down the map (between his two red lines), look-ahead
+// (the car anchor now lives in CAM and eases in camAnchor)
+const DOT_ANCHOR = CAM.idleAnchor;   // Olly 1:29: dot anchored ~62% down the map (between his two red lines), look-ahead
 function meSmoothTo(lat, lon, durMs) {
   meSm.sLat = meSm.lat; meSm.sLon = meSm.lon;
   meSm.tLat = lat; meSm.tLon = lon;
@@ -758,9 +793,13 @@ function meSmStep(now) {
       // jumpTo ignores CameraOptions.offset, so shift the centre manually: project the dot,
       // move up by the anchor, unproject (bearing-aware). The dot lands exactly on the anchor.
       const p = map.project([meSm.lon, meSm.lat]);
-      const c = map.unproject([p.x, p.y - map.getContainer().clientHeight * DOT_ANCHOR]);
+      const c = map.unproject([p.x, p.y - map.getContainer().clientHeight * camAnchor]);
       const cam = { center: [c.lng, c.lat] };
-      camPitch += ((navIn() ? NAV_PITCH : CRUISE_PITCH) - camPitch) * 0.1;   // eases in/out; tilt only while navigating
+      camPitch += (pitchTarget() - camPitch) * CAM.pitchEase; camAnchor += (anchorTarget() - camAnchor) * CAM.anchorEase; camZoom += (zoomForSpeed(curSpeed) - camZoom) * CAM.zoomEase;
+      // Zoom ownership: the camera only sets zoom while driving, and while easing back to the normal zoom afterwards. If anything else moves the zoom meanwhile, the camera adopts it and never fights it.
+      if (driving()) zoomOwned = true;
+      if (zoomOwned && zoomApplied != null && Math.abs(map.getZoom() - zoomApplied) > 0.05) { camZoom = map.getZoom(); if (!driving()) zoomOwned = false; }
+      if (zoomOwned) { cam.zoom = zoomApplied = camZoom; if (!driving() && Math.abs(camZoom - CAM.idleZoom) < 0.05) zoomOwned = false; } else zoomApplied = null;
       if (Math.abs(camPitch) < 0.2) camPitch = 0;
       cam.pitch = camPitch;
       if (!manualHold) {   // a manual twist sticks until the compass button
@@ -776,6 +815,7 @@ function meSmStep(now) {
   meSm.raf = more ? requestAnimationFrame(meSmStep) : 0;
 }
 
+let lastFixT = 0;
 function render(lat, lon, rows, heading) {
   lastPos = { lat, lon };
   if (typeof routeTick === "function") routeTick(lat, lon);   // ETA countdown + auto re-route while DEST set
@@ -790,7 +830,8 @@ function render(lat, lon, rows, heading) {
     }
     hasFix = true;
   } else {
-    meSmoothTo(lat, lon, 1000);   // the per-frame camera glide lives in meSmStep
+    const nowT = performance.now(), gap = lastFixT ? nowT - lastFixT : 1000; lastFixT = nowT;
+    meSmoothTo(lat, lon, Math.min(CAM.glideMaxMs, Math.max(CAM.glideMinMs, gap * CAM.glideLag)));   // glide for as long as the fixes are apart: constant motion, no stop-and-jump. The per-frame camera lives in meSmStep
   }
   paintNearbyStrip(rows);
 }
@@ -1301,6 +1342,7 @@ function cruiseStop() {
   CRUISE.active = false; CRUISE.car = null; CRUISE.lastPush = 0;
   feedStop(); watchdogStop();
   carstateEl.hidden = true;
+  driveReset(); camAnchor = CAM.idleAnchor; camZoom = CAM.idleZoom;
   camPitch = 0; map.easeTo({ pitch: 0, duration: 500 });   // cruise over: flat again
   LIVE = []; if (typeof endFollow === "function") endFollow(); if (typeof crewClear === "function") crewClear();
   dotMarkers.forEach(m => m.remove()); dotMarkers.clear();
@@ -1388,6 +1430,9 @@ function paintCruisers(list) {
 function tick(pos) {
   const { latitude: lat, longitude: lon } = pos.coords;
   const spd = pos.coords.speed, hdg = pos.coords.heading;
+  curSpeed = spd != null && !isNaN(spd) && spd >= 0 ? curSpeed + (spd - curSpeed) * 0.5 : curSpeed * 0.5;   // v0.9.7: smoothed speed drives zoom and the auto drive view
+  if (curSpeed < 0.3) curSpeed = 0;
+  driveStep();
   const heading = (hdg != null && !isNaN(hdg) && spd != null && spd > 1) ? hdg : null;
   CRUISE.lastFixAt = Date.now();
   statusEl.innerHTML = `Live · <b>${lat.toFixed(4)}, ${lon.toFixed(4)}</b> · updating every ${REFRESH_MS / 1000}s`;
@@ -1952,7 +1997,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.6';   // sixth shipped build in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > this one
+const BETA_VERSION = '0.9.7';   // sixth shipped build in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
