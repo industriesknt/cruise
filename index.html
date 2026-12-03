@@ -406,8 +406,11 @@ body { overflow:hidden; }
 #pview, #pview * { box-sizing:border-box; }
 #pview[hidden] { display:none; }
 #pview .cr-pv-track { flex:1; display:flex; overflow-x:auto; scroll-snap-type:x mandatory; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
-#pview .cr-pv-slide { flex:0 0 100%; scroll-snap-align:center; display:flex; align-items:center; justify-content:center; }
+#pview .cr-pv-slide { flex:0 0 100%; scroll-snap-align:center; display:flex; align-items:center; justify-content:center; position:relative; }
 #pview img { max-width:100%; max-height:100%; object-fit:contain; }
+#pview .cr-pv-crop { position:absolute; inset:0; }   /* v0.9.8.4: a cropped photo shows its saved framing in the viewer too */
+#pview .cr-pv-crop img { max-width:none; max-height:none; object-fit:fill; }
+#pview .cr-pv-crop .cr-cropcov-bg { width:100%; height:100%; object-fit:cover; }
 #pview .cr-pv-bar { display:flex; gap:8px; justify-content:space-between; align-items:center; padding:12px 14px calc(14px + env(safe-area-inset-bottom,0px)); background:#07090d; }
 .cr-ver { text-align:center; font:700 10.5px 'Inter',Arial; letter-spacing:.08em; color:#6f7b70; margin:6px 0 0; }
 #map-wrap.pinning #carpick { display:none; }
@@ -1164,16 +1167,17 @@ const coverOf = id => { const l = PHOTOS[id] || []; return l.find(p => p.is_cove
 // {x,y,w,h,iw,ih} in image pixels (the framed 96:78 region; it may reach past the edges when zoomed out,
 // where the blurred fill shows, same as the editor). No crop (older covers, whose crop was baked into the
 // file before v0.9.8.3) renders as the plain whole photo. ----
-function coverImgHtml(p, cls) {
+function coverImgHtml(p, cls, fit) {
   if (!p.crop) return `<img class="${cls}" loading="lazy" decoding="async" alt="" src="${photoUrl(p)}" style="object-fit:cover">`;
-  return `<span class="${cls} cr-cropcov" data-crop='${JSON.stringify(p.crop)}'><img class="cr-cropcov-bg" alt="" src="${photoUrl(p)}"><img class="cr-cropcov-fg" alt="" src="${photoUrl(p)}"></span>`;
+  return `<span class="${cls} cr-cropcov" data-crop='${JSON.stringify(p.crop)}'${fit ? ` data-crop-fit="${fit}"` : ""}><img class="cr-cropcov-bg" alt="" src="${photoUrl(p)}"><img class="cr-cropcov-fg" alt="" src="${photoUrl(p)}"></span>`;
 }
 function paintCoverCrops(root) {
   (root || document).querySelectorAll(".cr-cropcov[data-crop]").forEach(w => {
     let c; try { c = JSON.parse(w.dataset.crop); } catch (e) { return; }
     const W = w.clientWidth, H = w.clientHeight, fg = w.querySelector(".cr-cropcov-fg");
     if (!W || !H || !fg || !c.w || !c.h || !c.iw || !c.ih) return;
-    const s = Math.max(W / c.w, H / c.h);   // the saved region covers the slot, centred, like object-fit:cover on the region
+    const s = w.dataset.cropFit === "contain" ? Math.min(W / c.w, H / c.h)   // whole framed region visible, blurred fill around it (the viewer)
+                                              : Math.max(W / c.w, H / c.h);   // the saved region covers the slot, centred, like object-fit:cover on the region
     fg.style.width = c.iw * s + "px"; fg.style.height = c.ih * s + "px";
     fg.style.left = (-c.x * s + (W - c.w * s) / 2) + "px"; fg.style.top = (-c.y * s + (H - c.h * s) / 2) + "px";
   });
@@ -1282,13 +1286,14 @@ function pvOpen(carId, i) {
   let el = document.getElementById("pview");
   if (!el) { el = document.createElement("div"); el.id = "pview"; document.body.appendChild(el); }
   el.hidden = false;
-  el.innerHTML = `<div class="cr-pv-track">${l.map(p => `<div class="cr-pv-slide" data-pid="${p.id}"><img alt="" src="${photoUrl(p)}"></div>`).join("")}</div><div class="cr-pv-bar"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="pvclose">Close</button><span class="cr-small" id="pv-n"></span><span style="display:flex;gap:8px"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="pvcover" id="pv-cover">Make cover</button><button class="cr-btn cr-btn-sm" style="background:var(--off);box-shadow:none" data-act="pvdel">Delete</button></span></div>`;
+  el.innerHTML = `<div class="cr-pv-track">${l.map(p => `<div class="cr-pv-slide" data-pid="${p.id}">${p.crop ? coverImgHtml(p, "cr-pv-crop", "contain") : `<img alt="" src="${photoUrl(p)}">`}</div>`).join("")}</div><div class="cr-pv-bar"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="pvclose">Close</button><span class="cr-small" id="pv-n"></span><span style="display:flex;gap:8px"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="pvcover" id="pv-cover">Make cover</button><button class="cr-btn cr-btn-sm" style="background:var(--off);box-shadow:none" data-act="pvdel">Delete</button></span></div>`;
   if (PV.ro) el.querySelector('[data-act=pvdel]').hidden = true;
   const tr = el.querySelector(".cr-pv-track");
   tr.scrollLeft = i * tr.clientWidth;
   const upd = () => { const k = pvIndex(); document.getElementById("pv-n").textContent = (k + 1) + " / " + l.length; const cb = document.getElementById("pv-cover"); cb.hidden = PV.ro; cb.textContent = l[k] && l[k].is_cover ? "Adjust cover" : "Make cover"; };
   tr.addEventListener("scroll", () => { clearTimeout(PV.t); PV.t = setTimeout(upd, 60); }, { passive: true });
   upd();
+  paintCoverCrops(el);
 }
 const pvIndex = () => { const tr = document.querySelector("#pview .cr-pv-track"); return tr ? Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)) : 0; };
 function pvClose() { const el = document.getElementById("pview"); if (el) { el.hidden = true; el.innerHTML = ""; } PV = null; draw(); }
@@ -2143,7 +2148,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.8.3';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > this one
+const BETA_VERSION = '0.9.8.4';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
