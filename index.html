@@ -442,14 +442,19 @@ body { overflow:hidden; }
 #map-wrap.navmode #routecard .cr-rc-text { padding-right:36px; }
 /* v0.9.1 cruising list: sits under the Cruising pill; 35% opacity once more than 2 people are on it */
 /* v0.9.9 Forza convoy HUD: narrow panel, thin cyan header, tight name rows, no big rounded cards */
-#crewlist { position:absolute; left:12px; top:104px; z-index:7; width:148px; background:rgba(7,9,11,.84); border:1px solid rgba(69,200,255,.38); border-radius:8px; padding:4px 9px 5px; transition:opacity .2s; }
+#crewlist { position:absolute; left:12px; top:104px; z-index:7; display:flex; flex-direction:column; gap:4px; align-items:flex-start; transition:opacity .2s; }
 #crewlist.faded { opacity:.35; }
-.cr-crew-head { display:flex; justify-content:space-between; align-items:center; font:800 9px 'Inter',Arial; letter-spacing:.14em; text-transform:uppercase; color:#45c8ff; border-bottom:1px solid rgba(69,200,255,.32); padding:1px 0 4px; margin-bottom:1px; }
-.cr-crew-row { display:block; width:100%; background:none; border:0; color:#fff; font:600 12px 'Inter',Arial; padding:3px 0; text-align:left; }
-button.cr-crew-row { cursor:pointer; }
-.cr-crew-row.lead, .cr-crew-row.lead b { color:#45c8ff; }
-.cr-crew-crown { font-size:10px; margin-right:4px; }
-.cr-crew-row b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cr-crew-pill { display:inline-flex; align-items:center; gap:4px; max-width:150px; background:rgba(7,9,11,.92); border:1px solid var(--line); color:#fff; border-radius:12px; padding:6px 12px; font:700 11px 'Inter',Arial; text-align:left; }
+button.cr-crew-pill { cursor:pointer; }
+.cr-crew-pill.lead { color:#45c8ff; border-color:rgba(69,200,255,.45); }
+.cr-crew-crown { font-size:10px; }
+.cr-crew-pill b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cr-sigbtn { display:flex; align-items:center; gap:8px; color:#45c8ff !important; border:1px solid rgba(69,200,255,.5); }
+.cr-sigbtn svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
+.cr-sigbtn span { display:flex; flex-direction:column; align-items:flex-start; }
+#signalcard { position:absolute; left:50%; bottom:128px; transform:translateX(-50%); z-index:9; width:min(320px,86vw); background:rgba(7,9,11,.94); border:1px solid rgba(69,200,255,.5); border-radius:12px; padding:12px 14px; overflow:hidden; }
+.cr-sig-film { position:absolute; top:0; left:0; bottom:0; width:100%; background:rgba(69,200,255,.16); border-right:2px solid #45c8ff; pointer-events:none; }
+.cr-sig-body { position:relative; }
 
 /* v0.9.3 shared car card (Profile garage + Mini Map) */
 .cr-cc { cursor:default; align-items:stretch; }
@@ -962,7 +967,9 @@ function mockApi(method, path, body) {
   if (path === "rpc/nearby_cruisers") return Promise.resolve([
     { handle: "jess_barra", car: "2007 Ford Falcon XR6T", lat: lat + 0.0012, lon: lon + 0.0009, heading: 40, age_s: 12 },
     { handle: "kai_gtr", car: "1992 Nissan R32 GT-R", lat: lat - 0.0010, lon: lon + 0.0016, heading: 200, age_s: 30 },
-    { handle: "mia_s13", car: "1993 Nissan S13", lat: lat + 0.0006, lon: lon - 0.0017, heading: 90, age_s: 8 }].concat(window.MOCK_EXTRA_NEARBY || []));
+    { handle: "mia_s13", car: "1993 Nissan S13", lat: lat + 0.0006, lon: lon - 0.0017, heading: 90, age_s: 8 }].concat(window.MOCK_EXTRA_NEARBY || [])
+    .map(c => { const m = MOCK_SESS && MOCK_SESS.members.find(x => x.handle === c.handle);   // v0.9.9.4: cruise info rides the feed like migration P
+      return Object.assign({ cruise_size: 0, cruise_leader: false }, c, m ? { cruise_size: MOCK_SESS.members.length, cruise_leader: !!m.leader } : {}); }));
   if (path === "rpc/cruise_join") {
     const h = body.p_handle, feed = [{ handle: "jess_barra", car: "2007 Ford Falcon XR6T" }, { handle: "kai_gtr", car: "1992 Nissan R32 GT-R" }, { handle: "mia_s13", car: "1993 Nissan S13" }];
     const t = feed.find(c => c.handle === h);
@@ -970,6 +977,7 @@ function mockApi(method, path, body) {
     if (!t || (MOCK_SOC.hidden || []).includes(h)) return Promise.reject(new Error("not_available"));
     const sm = MOCK_SHARE[h] || "public";
     if (sm === "friends" && !mutual(h)) return Promise.reject(new Error("not_available"));
+    if (MOCK_SESS && MOCK_SESS.members.length > 1 && MOCK_SESS.members.some(m => m.me) && !MOCK_SESS.members.some(m => m.handle === h)) return Promise.reject(new Error("already_in_cruise"));   // v0.9.9.4: leave your cruise before joining another
     mockSessLeave();
     if (!MOCK_SESS || !MOCK_SESS.members.some(m => m.handle === h)) MOCK_SESS = { id: "s1", members: [{ handle: h, car: t.car, leader: true, me: false }] };
     MOCK_SESS.members.push({ handle: "olly", car: CRUISE.car || "Test car", leader: false, me: true });
@@ -1560,7 +1568,7 @@ function sessApply(s) {
 async function cruiseJoin(h) {
   selfLeave = true;   // switching cruises is my own move, never an "ended" toast
   try { sessApply(await rpc("cruise_join", { p_handle: h })); return true; }
-  catch (e) { selfLeave = false; say(h + " is not open to join right now"); return false; }
+  catch (e) { selfLeave = false; say(e && e.message === "already_in_cruise" ? "Leave your current cruise first" : h + " is not open to join right now"); return false; }
 }
 async function cruiseLeave() {
   if (!SESS) return;
@@ -1718,7 +1726,10 @@ if (MOCK && QS0.get("fake")) pickCar("Test car");
 // v0.9.9.1.1 root-cause fix (live blank Home): every test hook lives inside this one MOCK guard. The old
 // unguarded `window.__cruise.join = ...` line after the blocks threw on live (no __cruise object), killing the
 // rest of the script: XP/S/cur/VIEWS never initialised and boot() never ran, so app views stayed blank.
-if (MOCK) window.__cruise = { s: CRUISE, start: cruiseStart, stop: cruiseStop, pause: cruisePause, resume: cruiseResume, gpsError: onGpsError, feedStop, feedStart, feedRestart, join: cruiseJoin, leave: cruiseLeave, remove: cruiseRemove, sessSync, sess: () => SESS };
+function signalSend() {   // v0.9.9.4: backend send arrives with the real update; the mock fires a demo incoming signal back so the card feel is testable
+  if (MOCK) setTimeout(() => { if (typeof showSignalCard === "function") showSignalCard({ from: "mia_s13" }); }, 3000);
+}
+if (MOCK) window.__cruise = { s: CRUISE, start: cruiseStart, stop: cruiseStop, pause: cruisePause, resume: cruiseResume, gpsError: onGpsError, feedStop, feedStart, feedRestart, join: cruiseJoin, leave: cruiseLeave, remove: cruiseRemove, sessSync, sess: () => SESS, signal: showSignalCard, signalSend };
 if (MOCK) window.__mockCruise = {   // test hook: simulate the other phones in the session
   join: (h, car) => {   // another cruiser joins MY cruise (I lead when I was solo)
     if (!MOCK_SESS) MOCK_SESS = { id: "s1", members: [{ handle: "olly", car: CRUISE.car || "Test car", leader: true, me: true }] };
@@ -2214,7 +2225,7 @@ async function adminDo(name, arg) {
 // States from my side: none | friended (I friended them) | fan (they friended me) | friends (both).
 const SOC = { card: null, popup: null, handle: null, lists: null, tab: "admirers", notif: { unread: 0, items: [] }, busy: false, msg: "" };
 // ONE place for the friends wording. Server/state keys (friended, fan, friended_by) are unchanged; only these strings are shown.
-const LBL = { following: "Following", admirers: "Admirers", friends: "Friends", admiresYou: "Admires you", noAdmirers: "No admirers yet. When someone follows you, they show here.", noFollowing: "Not following anyone yet.", noFriends: "No friends yet. When you and someone else follow each other, they show here.", unfriend: "Unfriend", unfollow: "Unfollow", followBack: "Follow back", introAdmirers: "They follow you. Follow back to make it mutual.", introFollowing: "You follow them. Friends when they follow back.", introFriends: "You both follow each other.", bellEmpty: "Nothing yet. When someone adds you, it shows up here." };
+const LBL = { following: "Following", admirers: "Admirers", friends: "Friends", admiresYou: "Admires you", noAdmirers: "No admirers yet. When someone follows you, they show here.", noFollowing: "Not following anyone yet.", noFriends: "No friends yet. When you and someone else follow each other, they show here.", unfriend: "Unfriend", unfollow: "Unfollow", remove: "Remove", followBack: "Follow back", introAdmirers: "They follow you. Follow back to make it mutual.", introFollowing: "You follow them. Friends when they follow back.", introFriends: "You both follow each other.", bellEmpty: "Nothing yet. When someone adds you, it shows up here." };
 const FR_LABEL = { none: "Add friend", fan: "Add friend", friended: LBL.following, friends: LBL.friends };
 const FR_ERR = { not_available: "That person isn't available right now.", too_many_friends: "You've reached the friend limit.", not_signed_in: "Sign in first." };
 const socErr = e => FR_ERR[e && e.message] || (e && e.message) || "Something went wrong.";
@@ -2254,7 +2265,7 @@ function ucSyncAnchor() {
   el.style.setProperty("--tipx", Math.round(p.x - left - 10) + "px");   // 10 = half the tip's 20px outer width
   SOC.popup.setLngLat(m.getLngLat());   // applies anchor/offset and keeps the tip on a driving dot
 }
-function ucCloseAll() { if (SOC.popup) { if (map) map.off('move', ucSyncAnchor); SOC.popup.remove(); SOC.popup = null; } SOC.handle = null; }
+function ucCloseAll() { if (SOC.popup) { if (map) map.off('move', ucSyncAnchor); SOC.popup.remove(); SOC.popup = null; } SOC.handle = null; }   // keep SOC.card: an open vehicle page still reads it
 function ucInner(card, handle) {
   const x = `<button class="cr-ux" data-act="ucclose" aria-label="Close">${closeX}</button>`;
   if (card === "loading") return `<div class="cr-ucard">${x}<p class="cr-card-title">${esc(handle)}</p><p class="cr-small">Loading\u2026</p></div>`;
@@ -2277,6 +2288,7 @@ async function openUserCard(handle) {
   if (SOC.handle !== handle || !SOC.popup) return;
   SOC.card = card; if (card && card.available && card.car) PHOTOS[card.car.id] = (card.car.photos || []).map(p => ({ id: p.path, car_id: card.car.id, path: p.path, url: p.url, is_cover: !!p.is_cover }));
   SOC.popup.setHTML(ucInner(card, handle)); ucSyncAnchor();
+  if (typeof cur === "object" && cur && cur.sub === "ucar" && typeof draw === "function") draw();   // v0.9.9.4: the open vehicle page snaps to this user as soon as their card lands
 }
 function ucRepaint() { if (SOC.popup && SOC.card) { SOC.popup.setHTML(ucInner(SOC.card, SOC.handle)); ucSyncAnchor(); } }
 async function ucFriend() {
@@ -2295,7 +2307,7 @@ async function ucFriend() {
 async function socAct(kind, handle) {
   if (SOC.busy) return; SOC.busy = true;
   try {
-    if (kind === "unfriend" || kind === "unfollow") { if (!confirm((kind === "unfriend" ? LBL.unfriend : LBL.unfollow) + " " + handle + "?")) { SOC.busy = false; return; } await rpc("remove_friend", { p_handle: handle }); }
+    if (kind === "unfriend" || kind === "unfollow" || kind === "remove") { if (!confirm((kind === "unfriend" ? LBL.unfriend : kind === "remove" ? LBL.remove : LBL.unfollow) + " " + handle + "?")) { SOC.busy = false; return; } await rpc(kind === "remove" ? "remove_admirer" : "remove_friend", { p_handle: handle }); }
     else await rpc("add_friend", { p_handle: handle });
   } catch (e) { say(socErr(e)); }
   SOC.busy = false; await loadSocial();
@@ -2305,8 +2317,10 @@ async function socAct(kind, handle) {
 
 // ---- pages: View vehicle (read-only), the bell, Friends ----
 function ucarPageHtml() {
-  const card = SOC.card, c = card && card.car;
-  if (!c) return subHead("Back") + '<p class="cr-note">That car is no longer available.</p>';
+  const card = SOC.card;
+  if (!card || (SOC.handle && card.handle !== SOC.handle)) return subHead("Back") + '<p class="cr-note">Loading\u2026</p>';   // v0.9.9.4: never paint the previous user's car while this one loads
+  const c = card.car;
+  if (!card.available || !c) return subHead("Back") + '<p class="cr-note">That car is no longer available.</p>';
   const ph = PHOTOS[c.id] || [], cv = ph.find(p => p.is_cover) || ph[0] || null, row = (a, b) => b ? `<tr><td>${a}</td><td>${esc(b)}</td></tr>` : "";
   return `${subHead("Back")}<div class="cr-hero ${ph.length ? "cr-hero-tap" : ""}" ${ph.length ? act("pvopen", c.id, 0) : ""} role="${ph.length ? "button" : "img"}">${cv ? `<img class="cr-hero-img" alt="" src="${photoUrl(cv)}">` : scene("night", "cr-hero-img")}<div class="cr-hero-text"><p class="cr-kicker">${esc(card.handle)}</p><p class="cr-hero-title">${esc(c.make + " " + c.model)}</p></div></div>
   <div class="cr-card"><table class="cr-specs"><tbody>${row("Year", c.year)}${row("Colour", c.colour)}${row("Plate", c.plate)}${row("Owner", card.handle)}</tbody></table></div>
@@ -2320,17 +2334,19 @@ function notifsHtml() {
 }
 function friendsLinkHtml() {
   const L = SOC.lists; if (!L) return "";
-  const nFollowing = L.fans.filter(r => r.dir === "you_friended").length, nAdmirers = L.fans.filter(r => r.dir === "friended_you").length;
+  const nFollowing = L.fans.filter(r => r.dir === "you_friended").length + L.mutual.length, nAdmirers = L.fans.filter(r => r.dir === "friended_you").length + L.mutual.length;
   return `<button class="cr-card cr-hostlink" id="friends-row" ${act("sub", "friends")}><div><p class="cr-card-title">Friends</p><p class="cr-small">${L.mutual.length} ${LBL.friends.toLowerCase()} \u00b7 ${nFollowing} ${LBL.following.toLowerCase()} \u00b7 ${nAdmirers} ${LBL.admirers.toLowerCase()}</p></div><span class="cr-chev">\u203a</span></button>`;
 }
 function friendsPageHtml() {
   const L = SOC.lists; if (!L) return `${subHead("Back")}${title("Friends")}<p class="cr-small">Loading\u2026</p>`;
   // three disjoint lists: admirers (they follow you), following (you follow them), friends (mutual). The server payload
   // already splits directions in fans[].dir; the old page merged both one-way lists under the Admirers name, which read as a swap.
-  const admirers = L.fans.filter(r => r.dir === "friended_you"), following = L.fans.filter(r => r.dir === "you_friended");
+  // mutual follows count and show in all three lists (Olly 3 Dec): a friend is someone you follow AND who follows you
+  const mutualRows = L.mutual.map(m => ({ handle: m.handle, at: m.at, mutual: true }));
+  const admirers = L.fans.filter(r => r.dir === "friended_you").concat(mutualRows), following = L.fans.filter(r => r.dir === "you_friended").concat(mutualRows);
   const tile = (n, l) => `<div class="cr-stat"><b>${n}</b><span>${l}</span></div>`;
   const TABS = {
-    admirers: { list: admirers, sub: LBL.admiresYou, btn: r => `<button class="cr-btn cr-btn-sm" ${act("socact", "add", r.handle)}>${LBL.followBack}</button>`, intro: LBL.introAdmirers, empty: LBL.noAdmirers },
+    admirers: { list: admirers, sub: LBL.admiresYou, btn: r => `${r.mutual ? "" : `<button class="cr-btn cr-btn-sm" ${act("socact", "add", r.handle)}>${LBL.followBack}</button>`}<button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("socact", "remove", r.handle)}>${LBL.remove}</button>`, intro: LBL.introAdmirers, empty: LBL.noAdmirers },
     following: { list: following, sub: LBL.following, btn: r => `<button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("socact", "unfollow", r.handle)}>${LBL.unfollow}</button>`, intro: LBL.introFollowing, empty: LBL.noFollowing },
     friends: { list: L.mutual, sub: LBL.friends, btn: r => `<button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("socact", "unfriend", r.handle)}>${LBL.unfriend}</button>`, intro: LBL.introFriends, empty: LBL.noFriends } };
   const T = TABS[SOC.tab] || TABS.admirers;
@@ -2369,6 +2385,7 @@ function mockSocial(path, body) {
   if (n === "user_card") { const u = body.p_handle; if (!vis(u)) return ok({ available: false }); return ok({ available: true, handle: u, state: st(u), car: M.users[u].car }); }
   if (n === "add_friend") { const u = body.p_handle; if (!vis(u) && !has(u, me)) return no("not_available"); if (!has(me, u)) { M.follows.push([me, u]); M.seen[me + ">" + u] = false; } return ok({ state: st(u) }); }
   if (n === "remove_friend") { M.follows = M.follows.filter(f => !(f[0] === me && f[1] === body.p_handle)); return ok({ state: st(body.p_handle) }); }
+  if (n === "remove_admirer") { M.follows = M.follows.filter(f => !(f[0] === body.p_handle && f[1] === me)); return ok({ state: st(body.p_handle) }); }
   if (n === "my_notifications") { const items = M.follows.filter(f => f[1] === me).map(f => ({ handle: f[0], at: new Date(Date.now() - 600000).toISOString(), seen: M.seen[f[0] + ">" + me] !== false, state: st(f[0]) })); return ok({ unread: items.filter(i => !i.seen).length, items }); }
   if (n === "ack_notifications") { Object.keys(M.seen).forEach(k => { if (k.endsWith(">" + me)) M.seen[k] = true; }); return ok(null); }
   if (n === "my_friends") {
@@ -2503,7 +2520,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.9.3';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.9.4';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -3106,10 +3123,13 @@ function joinMenu() {
   if (!open) return;
   const cruising = typeof CRUISE !== 'undefined' && CRUISE.active;
   const ref = lastPos || { lat: map.getCenter().lat, lon: map.getCenter().lng };
-  const list = (typeof LIVE !== 'undefined' ? LIVE : []).map(c => Object.assign({ m: hav(ref.lat, ref.lon, c.lat, c.lon) }, c)).sort((a, b) => a.m - b.m).slice(0, 5);
-  fl.innerHTML = !cruising ? '<p class="cr-small" style="margin:6px">Pick your car and start cruising to see who is live near you.</p>'
+  const list = (typeof LIVE !== 'undefined' ? LIVE : []).map(c => Object.assign({ m: hav(ref.lat, ref.lon, c.lat, c.lon) }, c))
+    .filter(c => !(c.cruise_size > 1) || c.cruise_leader)   // v0.9.9.4: members of a cruise never list; its leader does, with the count (Olly 3 Dec)
+    .sort((a, b) => a.m - b.m).slice(0, 5);
+  const sigBtn = cruising ? '<button class="cr-sres cr-sigbtn" data-act="msignal"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9.5 9.5 0 0 1 0-12.8M18.4 5.6a9.5 9.5 0 0 1 0 12.8"/></svg><span>Signal<small>Ping cruisers within 3 km to join you</small></span></button>' : '';   // v0.9.9.4: signal, front-end feel only for now
+  fl.innerHTML = (!cruising ? '<p class="cr-small" style="margin:6px">Pick your car and start cruising to see who is live near you.</p>'
     : !list.length ? '<p class="cr-small" style="margin:6px">Nobody else is cruising near you right now.</p>'
-    : list.map(c => `<button class="cr-sres" data-act="mjoinpick" data-arg="${esc(c.handle)}">${esc(c.handle)}<small>${esc(c.car || 'Car not shown')} \u00b7 ${fmtDist(c.m)} away</small></button>`).join('');
+    : list.map(c => `<button class="cr-sres" data-act="mjoinpick" data-arg="${esc(c.handle)}">${esc(c.handle)}<small>${esc(c.car || 'Car not shown')} \u00b7 ${fmtDist(c.m)} away${c.cruise_size > 1 ? ' \u00b7 cruise of ' + c.cruise_size : ''}</small></button>`).join('')) + sigBtn;
   fl.hidden = false;
 }
 function chaseFollowed(lat, lon) {
@@ -3144,13 +3164,13 @@ function crewPaint() {
   const mem = [{ h: null, me: true, leader: SESS_ME_LEADER }];
   CREW.forEach((m, h) => mem.push({ h, me: false, leader: !!m.leader }));
   mem.sort((a, b) => (b.leader ? 1 : 0) - (a.leader ? 1 : 0));   // leader first
-  const rows = mem.map(m => {
+  const rows = mem.map(m => {   // v0.9.9.4: pill per member in the "Following:" style, growing as people join (Olly 3 Dec)
     const crown = m.leader ? '<span class="cr-crew-crown">\u265B</span>' : '';
-    const cls = 'cr-crew-row' + (m.leader ? ' lead' : '');
-    const inner = `<b>${crown}${m.me ? 'You' : esc(m.h)}</b>`;
+    const cls = 'cr-crew-pill' + (m.leader ? ' lead' : '');
+    const inner = `${crown}<b>${m.me ? 'You' : esc(m.h)}</b>`;
     return m.me ? `<div class="${cls}">${inner}</div>` : `<button class="${cls}" data-act="mcrewcard" data-arg="${esc(m.h)}">${inner}</button>`;
   }).join('');
-  el.innerHTML = '<div class="cr-crew-head"><span>CRUISING</span><span>' + mem.length + '</span></div>' + rows;
+  el.innerHTML = rows;
   el.classList.toggle('faded', mem.length > 2);
   el.hidden = false;
 }
@@ -3173,7 +3193,28 @@ async function joinPick(h) {
   carstateName.textContent = 'Following: ' + h;
   chaseFollowed(s.lat, s.lon);
 }
+// v0.9.9.4 SIGNAL (Olly's spec): sender pings open cruisers within 3 km; recipients get 5 seconds to accept.
+// Front-end feel only in this build: the send is a no-op hook in beta.js; the mock fires a demo incoming signal back.
+let SIG_T = 0;
+function hideSignalCard() { clearTimeout(SIG_T); SIG_T = 0; const el = document.getElementById('signalcard'); if (el) el.hidden = true; }
+function showSignalCard(sig) {
+  hideSignalCard();
+  let el = document.getElementById('signalcard');
+  if (!el) { el = document.createElement('div'); el.id = 'signalcard'; el.hidden = true; document.getElementById('map-wrap').appendChild(el); }
+  el.innerHTML = `<div class="cr-sig-film"></div><div class="cr-sig-body"><p class="cr-card-title">Join cruise?</p><p class="cr-small">${esc(sig.from)} signalled \u00b7 you have 5 seconds</p><div class="cr-ububbles"><button class="cr-btn cr-btn-sm" data-act="sigaccept" data-arg="${esc(sig.from)}">Accept</button><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="sigdecline">Decline</button></div></div>`;
+  el.hidden = false;
+  const film = el.querySelector('.cr-sig-film');
+  film.style.transition = 'none'; film.style.width = '100%';
+  requestAnimationFrame(() => requestAnimationFrame(() => { film.style.transition = 'width 5s linear'; film.style.width = '0'; }));   // the whole card is the load bar: film wipes off over the 5s, then it dismisses itself
+  SIG_T = setTimeout(hideSignalCard, 5000);
+}
+function sendSignal() {
+  hideMiniCards();
+  say('Signal sent \u00b7 cruisers within 3 km have 5 seconds to join');
+  if (typeof signalSend === 'function') signalSend();
+}
 function endFollow(silent) {
+
   if (!FOLLOW_H) return;
   FOLLOW_H = null;
   if (typeof CRUISE !== 'undefined' && CRUISE.car) carstateName.textContent = 'Cruising: ' + CRUISE.car;
@@ -3360,7 +3401,7 @@ document.addEventListener('click', ev => {
     case 'bell': if (typeof go_notifs === 'function') go_notifs(); else say('No new alerts (demo)'); return;
     case 'ucclose': if (typeof ucCloseAll === 'function') ucCloseAll(); return;
     case 'ucfriend': if (typeof ucFriend === 'function') ucFriend(); return;
-    case 'socact': if (typeof socAct === 'function') socAct(g === 'add' ? 'add' : 'unfriend', g2); return;
+    case 'socact': if (typeof socAct === 'function' && ['add','unfollow','unfriend','remove'].includes(g)) socAct(g, g2); return;
     case 'soctab': SOC.tab = g; break;
     case 'pvopen': if (typeof pvOpen === 'function') pvOpen(g, +g2); return;
     case 'pvclose': pvClose(); return;
@@ -3371,6 +3412,9 @@ document.addEventListener('click', ev => {
     case 'adminback': if (typeof closeAdminUser === 'function') closeAdminUser(); return;
     case 'mjoin': joinMenu(); return;
     case 'mjoinpick': joinPick(g); return;
+    case 'msignal': sendSignal(); return;
+    case 'sigaccept': { hideSignalCard(); joinPick(g); return; }
+    case 'sigdecline': hideSignalCard(); return;
     case 'mcrewcard': if (typeof openUserCard === 'function') openUserCard(g); return;
     case 'uckick': if (typeof cruiseRemove === 'function' && typeof SOC !== 'undefined' && SOC.handle) cruiseRemove(SOC.handle); return;
     case 'msearch': searchToggle(); return;
