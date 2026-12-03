@@ -926,7 +926,7 @@ let MOCK_PHOTOS = [];
 // v0.9.9 mock cruise session: MOCK_SESS mirrors the migration K payload { id, members:[{handle,car,leader,me}] }
 let MOCK_SESS = null;
 const MOCK_SHARE = { jess_barra: "public", kai_gtr: "friends", mia_s13: "friends" };   // kai friended me but I did not friend back (not mutual, not joinable); mia is mutual
-function mockSessPayload() { return MOCK_SESS ? { id: MOCK_SESS.id, members: MOCK_SESS.members.map(m => Object.assign({}, m)) } : null; }
+function mockSessPayload() { return MOCK_SESS ? { id: MOCK_SESS.id, members: MOCK_SESS.members.map(m => Object.assign({}, m)), route: MOCK_SESS.route ? Object.assign({}, MOCK_SESS.route) : null } : null; }
 function mockSessLeave() {
   if (!MOCK_SESS) return;
   MOCK_SESS.members = MOCK_SESS.members.filter(m => !m.me);
@@ -975,6 +975,8 @@ function mockApi(method, path, body) {
     MOCK_SESS.members.push({ handle: "olly", car: CRUISE.car || "Test car", leader: false, me: true });
     return Promise.resolve(mockSessPayload());
   }
+  if (path === "rpc/cruise_set_route") { if (!MOCK_SESS || !MOCK_SESS.members.some(m => m.me && m.leader)) return Promise.reject(new Error("not_leader")); MOCK_SESS.route = { name: body.p_name, lat: body.p_lat, lon: body.p_lon, at: new Date(Date.now() + Math.random()).toISOString(), by: "olly" }; return Promise.resolve(mockSessPayload()); }
+  if (path === "rpc/cruise_clear_route") { if (!MOCK_SESS || !MOCK_SESS.members.some(m => m.me && m.leader)) return Promise.reject(new Error("not_leader")); MOCK_SESS.route = null; return Promise.resolve(mockSessPayload()); }
   if (path === "rpc/cruise_leave") { mockSessLeave(); return Promise.resolve(null); }
   if (path === "rpc/cruise_remove") {
     if (!MOCK_SESS || !MOCK_SESS.members.some(m => m.me && m.leader)) return Promise.reject(new Error("not_leader"));
@@ -1505,6 +1507,39 @@ async function sessSync() {
   if (sessBusy) return; sessBusy = true;
   try { sessApply(await rpc("cruise_session", {})); } catch (e) {} finally { sessBusy = false; }
 }
+// ---- convoy route (v0.9.9.3): the leader's started route rides the cruise_session payload ----
+let CONVOY_AT = null, CONVOY_ROUTE = false, routeShareBusy = false;
+function cruiseRouteShare() {   // leader just started a lead route: publish it if the convoy is live
+  if (!DEST || !SESS || !SESS.members.some(m => m.me && m.leader) || routeShareBusy) return;
+  routeShareBusy = true;
+  rpc("cruise_set_route", { p_name: DEST.name, p_lat: DEST.lat, p_lon: DEST.lon })
+    .catch(() => {})
+    .finally(() => { routeShareBusy = false; });
+}
+function cruiseRouteClear() {   // clearRoute() hook: leader clears the shared route, members just drop their copy
+  CONVOY_AT = null; CONVOY_ROUTE = false;
+  if (SESS && SESS.route && SESS.members.some(m => m.me && m.leader)) rpc("cruise_clear_route", {}).then(sess => { if (sess !== undefined) sessApply(sess); }).catch(() => {});
+}
+function sessRouteApply(s) {
+  const rt = s && s.route ? s.route : null;
+  const myLead = !!(s && s.members.some(m => m.me && m.leader));
+  if (myLead) {
+    if (rt) CONVOY_AT = rt.at;   // server already knows my route
+    else if (S.convoy && DEST) cruiseRouteShare();   // I set a convoy route before the session was live: publish now
+    return;
+  }
+  if (rt) {
+    if (CONVOY_AT !== rt.at) {   // new or changed convoy route: start the same nav here
+      CONVOY_AT = rt.at; CONVOY_ROUTE = true;
+      routeTo({ lat: rt.lat, lon: rt.lon, name: rt.name }, false, "Convoy to " + rt.name + (rt.by ? " \u00b7 led by " + rt.by : ""));
+      say("Convoy route started \u00b7 " + rt.name);
+    }
+  } else if (CONVOY_AT) {   // leader ended the route (or I left): drop only a route I adopted from the convoy
+    CONVOY_AT = null;
+    if (CONVOY_ROUTE && DEST) clearRoute();
+    CONVOY_ROUTE = false;
+  }
+}
 function sessApply(s) {
   const prev = SESS, prevMap = new Map(prev ? prev.members.map(m => [m.handle, m]) : []);
   SESS = s;
@@ -1519,6 +1554,7 @@ function sessApply(s) {
     const cl = s.members.find(m => m.leader);
     if (pl && cl && pl.handle !== cl.handle) say(cl.handle === myH ? "You now lead the cruise" : cl.handle + " now leads the cruise");
   }
+  sessRouteApply(s);
   selfLeave = false; sessRemoved = null;
 }
 async function cruiseJoin(h) {
@@ -2467,7 +2503,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.9.2';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.9.3';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2920,6 +2956,7 @@ function routeCard() {
   return el;
 }
 function clearRoute() {
+  if (typeof cruiseRouteClear === 'function') cruiseRouteClear();   // v0.9.9.3: leader ending a route ends it for the convoy too
   DEST = null; routeCoords = null; routeSteps = []; ARRIVED = false; offRouteSince = 0;
   camPitch = 0; map.easeTo({ pitch: 0, duration: 500 });   // leaving navigation: back to flat
   if (typeof setUserFree === "function") setUserFree(false);   // back to follow when the route goes away
@@ -2929,16 +2966,18 @@ function clearRoute() {
   routeCard().hidden = true;
   clearPick(); S.convoy = null; routeCardSync();
 }
-async function routeTo(e, lead) {
+async function routeTo(e, lead, title) {
   clearPick(true);
+  if (typeof CONVOY_ROUTE !== 'undefined') CONVOY_ROUTE = !!title;   // v0.9.9.3: only a convoy-adopted route may be ended by the leader's clear
   DEST = { lat: e.lat, lon: e.lon, name: e.name };
   S.convoy = lead ? e.name : null;
   if (typeof setUserFree === "function") setUserFree(false);
   go('view-minimap');
   const el = routeCard(); el.hidden = false;
-  ROUTE_TITLE = (lead ? 'Leading a convoy to ' : 'Route to ') + e.name; ARRIVED = false;
+  ROUTE_TITLE = title || ((lead ? 'Leading a convoy to ' : 'Route to ') + e.name); ARRIVED = false;
   const card = txt => { el.innerHTML = `<div class="cr-rc-text"><p class="cr-card-title">${esc(ROUTE_TITLE)}</p><p class="cr-small">${txt}</p></div>`; routeCardSync(); };
   card('Getting route\u2026');
+  if (lead && typeof cruiseRouteShare === 'function') cruiseRouteShare();   // v0.9.9.3: publish at once, the convoy must not depend on my road fetch
   const o = lastPos ? { lat: lastPos.lat, lon: lastPos.lon } : { lat: map.getCenter().lat, lon: map.getCenter().lng };
   lastReroute = Date.now(); offRouteSince = 0;
   try {
@@ -2948,7 +2987,7 @@ async function routeTo(e, lead) {
     destMarker = new maplibregl.Marker({ color: '#45c8ff' }).setLngLat([DEST.lon, DEST.lat]).addTo(map);
     if (navOn()) { setUserFree(false); camPitch = 0; }   // already cruising: this IS navigation, the follow camera takes over (no overview)
     else map.fitBounds([[Math.min(o.lon, DEST.lon), Math.min(o.lat, DEST.lat)], [Math.max(o.lon, DEST.lon), Math.max(o.lat, DEST.lat)]], { padding: 70, duration: 800 });
-    card(`${fmtEta(rt.duration, rt.distance)} by road \u00b7 from ${lastPos ? 'your location' : 'map centre'}${lead ? ' \u00b7 open to join (demo: joining arrives with convoys)' : ''}`);
+    card(`${fmtEta(rt.duration, rt.distance)} by road \u00b7 from ${lastPos ? 'your location' : 'map centre'}${lead ? ' \u00b7 shared with your convoy' : ''}`);
     say((lead ? 'Convoy route to ' : 'Route to ') + e.name + ' \u00b7 ' + fmtEta(rt.duration, rt.distance));
   } catch (err) {
     card('Could not get a road route right now. Try Waze instead.');
