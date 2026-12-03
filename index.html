@@ -173,7 +173,7 @@ h1, h2, .cr-card-title, .cr-tab-label, .cr-btn, .cr-kicker, .cr-chip { font-fami
 .cr-evlabel { font-size:10px; text-transform:uppercase; letter-spacing:.1em; color:var(--lime); font-weight:700; }
 .cr-evname { margin:0; font-size:14px; font-weight:800; color:#fff; }
 .cr-hero { position:relative; border:1px solid var(--line); border-radius:18px; overflow:hidden; min-height:170px; display:flex; align-items:flex-end; background:var(--card); }
-.cr-hero svg.cr-hero-img, .cr-hero img.cr-hero-img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.cr-hero svg.cr-hero-img, .cr-hero img.cr-hero-img, .cr-hero span.cr-hero-img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .cr-hero::after { content:""; position:absolute; inset:0; background:linear-gradient(180deg, rgba(7,9,11,.05), rgba(7,9,11,.9)); }
 .cr-hero-text { position:relative; z-index:1; padding:14px; display:flex; flex-direction:column; gap:3px; }
 .cr-hero-plate { margin:0; font:italic 900 22px 'Orbitron',Arial Black,sans-serif; color:#fff; }
@@ -514,6 +514,9 @@ button.cr-crew-row { cursor:pointer; }
 .cr-crop-img { position:absolute; max-width:none; max-height:none; user-select:none; -webkit-user-select:none; -webkit-user-drag:none; }
 .cr-crop-bar { display:flex; gap:8px; width:100%; align-items:center; }
 .cr-crop-hint { width:100%; }
+.cr-cropcov { position:relative; overflow:hidden; display:block; }
+.cr-cropcov-bg { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:blur(18px) brightness(.5); transform:scale(1.2); }
+.cr-cropcov-fg { position:absolute; max-width:none; max-height:none; }
 .cr-crop-state { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; margin:0; color:#9aa7b2; font-size:12px; text-align:center; padding:0 16px; }
 .cr-ububbles { display:flex; gap:8px; }
 .cr-ububbles .cr-btn { flex:1; min-width:0; padding:10px 8px; white-space:nowrap; }
@@ -922,6 +925,7 @@ function mockApi(method, path, body) {
   if (path === "rpc/set_favourite_car") { MOCK_CARS.forEach(c => { c.is_favorite = c.id === body.p_car; }); return Promise.resolve(null); }
   if (path.startsWith("garage_photos")) {
     if (method === "POST") { const p = Object.assign({ id: "p" + Date.now() + Math.random().toString(36).slice(2, 5), created_at: new Date().toISOString() }, body); p.is_cover = !MOCK_PHOTOS.some(x => x.car_id === p.car_id && x.is_cover); MOCK_PHOTOS.push(p); return Promise.resolve([p]); }
+    if (method === "PATCH") { if (QS0.get("cropfail") === "1" || window.__cropfail) return Promise.reject(new Error("column garage_photos.crop does not exist")); const id = path.split("id=eq.")[1]; const p = MOCK_PHOTOS.find(x => x.id === id); if (p) Object.assign(p, body); return Promise.resolve(null); }
     if (method === "DELETE") { const id = path.split("id=eq.")[1]; const gone = MOCK_PHOTOS.find(x => x.id === id); MOCK_PHOTOS = MOCK_PHOTOS.filter(x => x.id !== id); if (gone && gone.is_cover) { const n = MOCK_PHOTOS.find(x => x.car_id === gone.car_id); if (n) n.is_cover = true; } return Promise.resolve(null); }
     return Promise.resolve(MOCK_PHOTOS.map(x => Object.assign({}, x)));
   }
@@ -1052,7 +1056,7 @@ const WHEEL_ITEM = 24;
 function carCardHtml(c, i, o) {
   const cv = o.cover !== undefined ? o.cover : coverOf(c.id), scs = ["night", "garage", "lot"];
   return `<div class="cr-evrow cr-cc ${o.cls || ""}" data-car-id="${c.id}">
-    <button class="cr-cc-main" ${o.main} aria-label="${o.aria}">${cv ? `<img class="cr-evrow-img" loading="lazy" decoding="async" alt="" src="${photoUrl(cv)}" style="object-fit:cover">` : scene(scs[i % 3], "cr-evrow-img")}<span class="cr-evrow-body"><span class="cr-evlabel">${c.plate || "No plate"}</span><span class="cr-evname">${c.make} ${c.model}</span><span class="cr-small">${c.year || ""}</span></span></button>${o.side || ""}</div>`;
+    <button class="cr-cc-main" ${o.main} aria-label="${o.aria}">${cv ? coverImgHtml(cv, "cr-evrow-img") : scene(scs[i % 3], "cr-evrow-img")}<span class="cr-evrow-body"><span class="cr-evlabel">${c.plate || "No plate"}</span><span class="cr-evname">${c.make} ${c.model}</span><span class="cr-small">${c.year || ""}</span></span></button>${o.side || ""}</div>`;
 }
 function wheelHtml() {
   const widest = MODES.reduce((a, m) => m.short.length > a.length ? m.short : a, "");
@@ -1062,6 +1066,7 @@ function renderCars() {
   if (!MY_CARS.length) { carsEl2.innerHTML = `<p class="cr-note" style="text-align:center;margin:8px 0">No cars yet. Add one in Profile > Garage first.</p>`; return; }
   const list = CARS_FULL ? MY_CARS : [favCar()];
   carsEl2.innerHTML = list.map(c => carCardHtml(c, MY_CARS.indexOf(c), { cls: "cr-cc-mini", main: act("pickcar", MY_CARS.indexOf(c)), aria: "Start cruising with " + c.make + " " + c.model, side: CARS_FULL ? "" : wheelHtml() })).join("");
+  paintCoverCrops(carsEl2);
   syncWheel();
 }
 // a hidden element has no layout, so its scroll position is lost: put the wheel on the remembered mode whenever it is rendered or the card is shown
@@ -1155,9 +1160,29 @@ const PHOTOS = {};            // car id -> [{id, car_id, path, is_cover, created
 const PH_CAR_MAX = 10, PH_USER_MAX = 60, PH_SIDE = 1280;
 const photoUrl = p => p.url || (SUPABASE_URL + "/storage/v1/object/public/garage-photos/" + p.path);
 const coverOf = id => { const l = PHOTOS[id] || []; return l.find(p => p.is_cover) || l[0] || null; };
+// ---- non-destructive cover (v0.9.8.3): the cover is the original photo plus a saved crop rect
+// {x,y,w,h,iw,ih} in image pixels (the framed 96:78 region; it may reach past the edges when zoomed out,
+// where the blurred fill shows, same as the editor). No crop (older covers, whose crop was baked into the
+// file before v0.9.8.3) renders as the plain whole photo. ----
+function coverImgHtml(p, cls) {
+  if (!p.crop) return `<img class="${cls}" loading="lazy" decoding="async" alt="" src="${photoUrl(p)}" style="object-fit:cover">`;
+  return `<span class="${cls} cr-cropcov" data-crop='${JSON.stringify(p.crop)}'><img class="cr-cropcov-bg" alt="" src="${photoUrl(p)}"><img class="cr-cropcov-fg" alt="" src="${photoUrl(p)}"></span>`;
+}
+function paintCoverCrops(root) {
+  (root || document).querySelectorAll(".cr-cropcov[data-crop]").forEach(w => {
+    let c; try { c = JSON.parse(w.dataset.crop); } catch (e) { return; }
+    const W = w.clientWidth, H = w.clientHeight, fg = w.querySelector(".cr-cropcov-fg");
+    if (!W || !H || !fg || !c.w || !c.h || !c.iw || !c.ih) return;
+    const s = Math.max(W / c.w, H / c.h);   // the saved region covers the slot, centred, like object-fit:cover on the region
+    fg.style.width = c.iw * s + "px"; fg.style.height = c.ih * s + "px";
+    fg.style.left = (-c.x * s + (W - c.w * s) / 2) + "px"; fg.style.top = (-c.y * s + (H - c.h * s) / 2) + "px";
+  });
+}
+window.paintCoverCrops = paintCoverCrops;
+window.addEventListener("resize", () => paintCoverCrops());
 async function loadPhotos() {
   try {
-    const rows = (await api("GET", "garage_photos?select=id,car_id,path,is_cover,created_at&owner_id=eq." + SESSION.uid + "&order=created_at")) || [];
+    const rows = (await api("GET", "garage_photos?select=id,car_id,path,is_cover,crop,created_at&owner_id=eq." + SESSION.uid + "&order=created_at")) || [];
     for (const k of Object.keys(PHOTOS)) delete PHOTOS[k];
     for (const r of rows) (PHOTOS[r.car_id] = PHOTOS[r.car_id] || []).push(r);
   } catch (e) { /* photos are optional: the garage still works if the table is not there yet */ }
@@ -1245,7 +1270,7 @@ function betaSub(d) {
     ${ph.length ? "" : '<p class="cr-note">No photos yet. Add some shots of your build.</p>'}`;
   }
   const row = (a, b) => b ? `<tr><td>${a}</td><td>${b}</td></tr>` : "";
-  return `${subHead("Back")}<div class="cr-hero cr-hero-tap" ${act("sub", "photos", c.id)} role="button" aria-label="Open photos">${cv ? `<img class="cr-hero-img" alt="" src="${photoUrl(cv)}">` : scene("night", "cr-hero-img")}<div class="cr-hero-text"><p class="cr-hero-plate">${c.plate || "NO PLATE"}</p><p class="cr-hero-model">${name}</p><p class="cr-small">${ph.length ? ph.length + " photo" + (ph.length === 1 ? "" : "s") + " · tap to open" : "Tap to add photos"}</p></div></div>
+  return `${subHead("Back")}<div class="cr-hero cr-hero-tap" ${act("sub", "photos", c.id)} role="button" aria-label="Open photos">${cv ? coverImgHtml(cv, "cr-hero-img") : scene("night", "cr-hero-img")}<div class="cr-hero-text"><p class="cr-hero-plate">${c.plate || "NO PLATE"}</p><p class="cr-hero-model">${name}</p><p class="cr-small">${ph.length ? ph.length + " photo" + (ph.length === 1 ? "" : "s") + " · tap to open" : "Tap to add photos"}</p></div></div>
   <div class="cr-card"><table class="cr-specs"><tbody>${row("Year", c.year)}${row("Plate", c.plate)}${row("Owner", ME ? ME.handle : "you")}</tbody></table></div>
   ${buildCard(String(c.id), true)}<p class="cr-note">Build sheet text stays on this device for now (demo). Photos are saved to your account and visible to other testers.</p>`;
 }
@@ -1267,37 +1292,32 @@ function pvOpen(carId, i) {
 }
 const pvIndex = () => { const tr = document.querySelector("#pview .cr-pv-track"); return tr ? Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)) : 0; };
 function pvClose() { const el = document.getElementById("pview"); if (el) { el.hidden = true; el.innerHTML = ""; } PV = null; draw(); }
-// ---- cover crop editor (v0.9.8): one fixed "allowed" cover shape - the garage card's image slot (96x78, saved at 10x).
-// Pinch, drag or scroll to frame the photo; zoom right out for the blurred tinted fill; tick to save. The framed pixels
-// replace the photo's file (new path, same row), so the cover is the same shape everywhere it shows, for everyone. ----
-const COVER_BOX = { w: 96, h: 78 }, COVER_OUT = 10;   // 96x78 slot, saved as a 960x780 JPEG
-function cropCover(p) {
+// ---- cover crop editor: one fixed "allowed" cover shape - the garage card's image slot (96:78).
+// Pinch, drag or scroll to frame the photo; zoom right out for the blurred tinted fill; tick to save.
+// Non-destructive (v0.9.8.3): the tick saves only the framed region ({x,y,w,h,iw,ih} in image pixels) on the
+// photo row; the original file is never rewritten, so the editor can re-open on the same framing later. ----
+const COVER_BOX = { w: 96, h: 78 };
+function cropCover(p, save) {
   return new Promise(resolve => {
     const gone = document.getElementById("cropview"); if (gone) gone.remove();
     const el = document.createElement("div"); el.id = "cropview";
-    el.innerHTML = `<div class="cr-crop-wrap"><div class="cr-crop-stage"><img class="cr-crop-bg" alt=""><img class="cr-crop-img" alt=""><p class="cr-crop-state">Loading photo\u2026</p></div><p class="cr-small cr-crop-hint">Drag to move \u00b7 pinch or scroll to zoom \u00b7 zoom right out for the blurred fill</p><div class="cr-crop-bar"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="out" aria-label="Zoom out" disabled>\u2212</button><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="in" aria-label="Zoom in" disabled>+</button><span style="flex:1"></span><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="cancel">Cancel</button><button class="cr-btn cr-btn-sm" data-crop="ok" aria-label="Use this cover" disabled>\u2713</button></div></div>`;
+    el.innerHTML = `<div class="cr-crop-wrap"><div class="cr-crop-stage"><img class="cr-crop-bg" alt="" src="${photoUrl(p)}"><img class="cr-crop-img" alt="" src="${photoUrl(p)}"><p class="cr-crop-state">Loading photo\u2026</p></div><p class="cr-small cr-crop-hint">Drag to move \u00b7 pinch or scroll to zoom \u00b7 zoom right out for the blurred fill</p><div class="cr-crop-bar"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="out" aria-label="Zoom out" disabled>\u2212</button><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="in" aria-label="Zoom in" disabled>+</button><span style="flex:1"></span><button class="cr-btn cr-btn-sm" data-variant="ghost" data-crop="cancel">Cancel</button><button class="cr-btn cr-btn-sm" data-crop="ok" aria-label="Use this cover" disabled>\u2713</button></div></div>`;
     document.body.appendChild(el);
-    const stage = el.querySelector(".cr-crop-stage"), img = el.querySelector(".cr-crop-img"), bg = el.querySelector(".cr-crop-bg"), okBtn = el.querySelector("[data-crop=ok]");
+    const stage = el.querySelector(".cr-crop-stage"), img = el.querySelector(".cr-crop-img"), okBtn = el.querySelector("[data-crop=ok]");
     const tools = [...el.querySelectorAll("[data-crop=in],[data-crop=out],[data-crop=ok]")];
     const setBusy = b => tools.forEach(x => { x.disabled = b; });
-    let objUrl = null;
-    const done = v => { if (objUrl) URL.revokeObjectURL(objUrl); el.remove(); resolve(v); };
+    const done = v => { el.remove(); resolve(v); };
     el.querySelector("[data-crop=cancel]").addEventListener("click", () => done(null));   // cancel always works, even mid-load
     (async () => {
-      // The editor works on the photo's BYTES as a same-origin object URL, never the cross-origin storage URL:
-      // a cross-origin <img> drawn into a canvas taints it and toBlob then throws, which killed the tick on live
-      // (mock photos are same-origin blobs, so tests never saw it).
-      let src = p.url && /^(blob:|data:)/.test(p.url) ? p.url : null;   // already same-origin (mock/uploads)
-      try {
-        if (!src) { const r = await fetch(photoUrl(p)); if (!r.ok) throw new Error("photo " + r.status); objUrl = URL.createObjectURL(await r.blob()); src = objUrl; }
-        img.src = src; bg.src = src;
-        await img.decode();
-      } catch { say("Could not load that photo. Check your connection and try again."); return done(null); }
+      try { await img.decode(); } catch { say("Could not load that photo. Check your connection and try again."); return done(null); }
       const iw = img.naturalWidth, ih = img.naturalHeight;
       if (!iw || !ih) { say("That photo could not be read."); return done(null); }
       const stW = () => stage.clientWidth || 340, stH = () => stage.clientHeight || 276;
       const coverS = () => Math.max(stW() / iw, stH() / ih), fitS = () => Math.min(stW() / iw, stH() / ih);
       let s = coverS(), ox = 0, oy = 0;
+      if (p.crop && p.crop.w > 0) {   // re-open on the saved framing so it can be adjusted, not reframed from scratch
+        s = stW() / p.crop.w; ox = -p.crop.x * s + iw * s / 2 - stW() / 2; oy = -p.crop.y * s + ih * s / 2 - stH() / 2;
+      }
       const paint = () => {
         s = Math.max(fitS() * 0.9, Math.min(coverS() * 6, s));   // zoom-out allowed past the edges; the blurred fill shows behind
         ox = Math.max(-stW() * 0.75, Math.min(stW() * 0.75, ox));
@@ -1322,39 +1342,26 @@ function cropCover(p) {
       const state = el.querySelector(".cr-crop-state"); if (state) state.remove();
       setBusy(false);
       okBtn.addEventListener("click", () => {
-        setBusy(true); okBtn.textContent = "\u2026"; okBtn.setAttribute("aria-busy", "true");   // clear busy state, and one tap only
+        setBusy(true); okBtn.textContent = "\u2026"; okBtn.setAttribute("aria-busy", "true");   // busy while the crop saves; one tap only
         const unbusy = () => { setBusy(false); okBtn.textContent = "\u2713"; okBtn.removeAttribute("aria-busy"); };
-        try {
-          const W = COVER_BOX.w * COVER_OUT, H = COVER_BOX.h * COVER_OUT, q = W / stW();
-          const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const x = cv.getContext("2d");
-          const tw = 64, th = Math.round(64 * H / W), tc = document.createElement("canvas"); tc.width = tw; tc.height = th;
-          const tx = tc.getContext("2d"), cs = Math.max(tw / iw, th / ih);   // blurred tinted fill: tiny cover draw smoothed back up, then darkened
-          tx.drawImage(img, (tw - iw * cs) / 2, (th - ih * cs) / 2, iw * cs, ih * cs);
-          x.drawImage(tc, 0, 0, W, H);
-          x.fillStyle = "rgba(4,10,16,.45)"; x.fillRect(0, 0, W, H);
-          x.setTransform(q * s, 0, 0, q * s, W / 2 + q * ox - q * s * iw / 2, H / 2 + q * oy - q * s * ih / 2);
-          x.drawImage(img, 0, 0);
-          cv.toBlob(b => { if (b) done(b); else { say("Could not save that crop. Try again."); unbusy(); } }, "image/jpeg", 0.85);
-        } catch (e) { say("Could not save that crop. Try again."); unbusy(); }   // tainted canvas or iOS canvas limits: say so, stay open
+        const L = stW() / 2 + ox - iw * s / 2, T = stH() / 2 + oy - ih * s / 2, r2 = v => Math.round(v * 100) / 100;
+        const crop = { x: r2(-L / s), y: r2(-T / s), w: r2(stW() / s), h: r2(stH() / s), iw, ih };
+        Promise.resolve()
+          .then(() => save(crop))
+          .then(() => done(crop))
+          .catch(e => { say("Could not save the cover: " + (e.message || e)); unbusy(); });   // stays open on the framing, never silent
       });
     })();
   });
 }
-async function applyCoverCrop(p, blob) {
-  const uid = SESSION.uid, name = (crypto.randomUUID ? crypto.randomUUID() : Date.now() + "-" + Math.random().toString(36).slice(2)) + ".jpg", path = uid + "/" + p.car_id + "/" + name;
-  let url = null;
-  if (MOCK) url = URL.createObjectURL(blob); else await storageCall("POST", "garage-photos/" + path, blob, "image/jpeg");
-  try { await api("PATCH", "garage_photos?id=eq." + p.id, { path }); }   // new path: the old URL is cached immutable, never reuse it
-  catch (e) { if (!MOCK) await deleteFiles([path]).catch(() => {}); throw e; }   // no orphan file if the row update is refused
-  if (!MOCK) await deleteFiles([p.path]).catch(() => {});
-  p.path = path; if (url) p.url = url; else delete p.url;
+async function saveCoverCrop(p, crop) {
+  await api("PATCH", "garage_photos?id=eq." + p.id, { crop });   // settings only; the photo file is untouched
+  p.crop = crop;
 }
 async function pvCover() {
   const l = PHOTOS[PV.carId] || [], p = l[pvIndex()]; if (!p) return;
-  const blob = await cropCover(p); if (!blob) return;   // cancelled: nothing changes
-  say("Saving cover\u2026");
-  try { await applyCoverCrop(p, blob); } catch (e) { say("Could not save the cover: " + (e.message || e)); return; }
-  if (p.is_cover) { pvOpen(PV.carId, pvIndex()); draw(); return; }
+  const crop = await cropCover(p, cr => saveCoverCrop(p, cr)); if (!crop) return;   // cancelled: nothing changes
+  if (p.is_cover) { say("Cover updated"); pvOpen(PV.carId, pvIndex()); draw(); return; }
   if (await setCoverPhoto(p.id)) pvOpen(PV.carId, pvIndex());
 }
 async function pvDelete() {
@@ -2136,7 +2143,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.8.2';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > this one
+const BETA_VERSION = '0.9.8.3';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2877,6 +2884,7 @@ function draw() {
   }
   document.body.classList.toggle('onmap', cur.v === 'view-minimap' && !cur.sub);
   document.body.classList.toggle('home-lock', cur.v === 'view-home' && !cur.sub);
+  if (window.paintCoverCrops) paintCoverCrops();   // v0.9.8.3: position non-destructive covers after every render
   if (cur.v === 'view-minimap' && !cur.sub) { setTimeout(() => map.resize(), 60); miniLocate(); }
 }
 function show(d, keepScroll) { cur = d; draw(); if (!keepScroll) window.scrollTo(0, 0); }
