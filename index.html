@@ -535,6 +535,20 @@ button.cr-crew-pill { cursor:pointer; }
 .cr-nrow { display:flex; align-items:center; gap:10px; padding:10px 14px; }
 .cr-nrow[data-new="true"] { border-color:rgba(var(--lime-rgb),.6); }
 .cr-card.cr-nrow { flex-direction:row; text-align:left; align-items:center; }
+/* v0.9.10.0 route preferences: cog on the destination card + compact toggle menu */
+.cr-dest-actions { display:flex; align-items:center; gap:6px; flex:none; }
+.cr-cogbtn { width:30px; height:30px; border-radius:50%; background:rgba(7,9,11,.92); border:1px solid var(--line); color:#cfd6cf; display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; }
+.cr-cogbtn svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.cr-cogbtn:active { border-color:#45c8ff; color:#45c8ff; }
+#rprefmenu { position:absolute; left:12px; right:12px; bottom:132px; z-index:8; max-width:340px; margin:0 auto; background:rgba(7,9,11,.94); border:1px solid rgba(69,200,255,.4); border-radius:12px; padding:10px 12px; }
+#rprefmenu .cr-card-title { margin:0 0 6px; }
+.cr-rpref { display:flex; align-items:center; gap:8px; width:100%; background:none; border:0; border-top:1px solid rgba(255,255,255,.07); color:#fff; padding:8px 0; text-align:left; cursor:pointer; font:inherit; }
+.cr-rpref b { display:block; font:700 12px 'Inter',Arial; }
+.cr-rpref small { display:block; font:400 10px 'Inter',Arial; color:#8b949b; }
+.cr-rpref > span:nth-child(2) { flex:1; }
+.cr-rpref-sw { color:#45c8ff; font-size:13px; width:16px; text-align:center; }
+.cr-rpref .cr-chip { flex:none; font:700 8px 'Inter',Arial; letter-spacing:.08em; text-transform:uppercase; color:#8b949b; border:1px solid rgba(255,255,255,.18); border-radius:6px; padding:2px 5px; }
+#rprefmenu > .cr-small { margin:8px 0 0; color:#8b949b; }
 </style>
 </head>
 <body>
@@ -887,6 +901,15 @@ const QS0 = new URLSearchParams(location.search);
 const MOCK = QS0.get("mock");            // test-only backend stub for screenshots
 const SKEY = "cruise_session_v1";
 let SESSION = null, ME = null, MY_CARS = [];
+// v0.9.10.0 route prefs (migration Q): saved to the account, applied to Private and Lead routes.
+// The osrm-demo backend honours none of them (live-checked: exclude=* is HTTP 400); the Cruise routing
+// server (slice 2) honours all three. The toggles persist and re-route today, the tag says the rest.
+let ROUTE_PREFS = { avoid_tolls: false, avoid_bumps: false, main_roads: false };
+function getRoutePrefs() { return ROUTE_PREFS; }
+async function setRoutePref(key, val) {
+  ROUTE_PREFS = Object.assign({}, ROUTE_PREFS, { [key]: !!val });
+  try { const r = await rpc("set_route_prefs", { p_tolls: ROUTE_PREFS.avoid_tolls, p_bumps: ROUTE_PREFS.avoid_bumps, p_main: ROUTE_PREFS.main_roads }); if (r) ROUTE_PREFS = Object.assign({ avoid_tolls: false, avoid_bumps: false, main_roads: false }, r); } catch (e) {}
+}
 let ADMIN_USER = null, ADMIN_UD = null;   // detail page: handle + loaded data
 let IS_ADMIN = false;   // v0.9.2: server decides (is_admin()); the client only shows or hides
 try { SESSION = JSON.parse(localStorage.getItem(SKEY) || "null"); } catch (e) {}
@@ -938,9 +961,10 @@ function mockSessLeave() {
   if (!MOCK_SESS.members.length) { MOCK_SESS = null; return; }
   if (!MOCK_SESS.members.some(m => m.leader)) MOCK_SESS.members[0].leader = true;   // leader left: longest-cruising member takes over
 }
+let MOCK_RPREFS = { avoid_tolls: false, avoid_bumps: false, main_roads: false };
 function mockApi(method, path, body) {
   const lat = parseFloat(QS0.get("lat") || "-27.68"), lon = parseFloat(QS0.get("lon") || "153.04");
-  if (path.startsWith("profiles")) return Promise.resolve([{ handle: "olly", share_mode: "public" }]);
+  if (path.startsWith("profiles")) return Promise.resolve([{ handle: "olly", share_mode: "public", route_prefs: Object.assign({}, MOCK_RPREFS) }]);
   if (path.startsWith("garage_cars")) {
     if (QS0.get("nofav") === "1" && /is_favorite|created_at/.test(path)) return Promise.reject(new Error("column garage_cars.is_favorite does not exist"));
     if (method === "POST") { if (body.plate && MOCK_CARS.some(c => c.plate && c.plate.toUpperCase() === body.plate.toUpperCase())) return Promise.reject(new Error("duplicate key value violates unique constraint")); const c = Object.assign({ id: "c" + Date.now() }, body, { is_favorite: !MOCK_CARS.length }); MOCK_CARS.push(c); return Promise.resolve([c]); }
@@ -955,6 +979,7 @@ function mockApi(method, path, body) {
     if (method === "DELETE") { const id = path.split("id=eq.")[1]; const gone = MOCK_PHOTOS.find(x => x.id === id); MOCK_PHOTOS = MOCK_PHOTOS.filter(x => x.id !== id); if (gone && gone.is_cover) { const n = MOCK_PHOTOS.find(x => x.car_id === gone.car_id); if (n) n.is_cover = true; } return Promise.resolve(null); }
     return Promise.resolve(MOCK_PHOTOS.map(x => Object.assign({}, x)));
   }
+  if (path === "rpc/set_route_prefs") { MOCK_RPREFS = { avoid_tolls: !!body.p_tolls, avoid_bumps: !!body.p_bumps, main_roads: !!body.p_main }; return Promise.resolve(Object.assign({}, MOCK_RPREFS)); }
   { const x = mockSocial(path, body); if (x) return x; }
   { const x = mockXp(path, body); if (x) return x; }   // XP, leaderboards and their admin functions (beta/xp.js)
   { const x = mockProg(path, body); if (x) return x; }   // progression: my_progression (beta/prog.js)
@@ -1056,9 +1081,12 @@ authEl.addEventListener("click", async ev => {
 });
 
 async function loadMe() {
-  const p = await api("GET", "profiles?select=handle,share_mode");
+  let p;
+  try { p = await api("GET", "profiles?select=handle,share_mode,route_prefs"); }   // migration Q
+  catch (e) { p = await api("GET", "profiles?select=handle,share_mode"); }   // migration Q not applied yet
   if (!p || !p.length) { showAuth("claim", ""); return false; }
   ME = p[0];
+  ROUTE_PREFS = Object.assign({ avoid_tolls: false, avoid_bumps: false, main_roads: false }, p[0] && p[0].route_prefs || {});
   S.status = { public: "Open to cruise", friends: "Friends only", private: "Ghost mode" }[ME.share_mode] || "Open to cruise";
   await loadCars();
   CAR_MODE = MODES.findIndex(m => m.mode === ME.share_mode); if (CAR_MODE < 0) CAR_MODE = 1;   // the wheel opens on the remembered mode (the server value)
@@ -2520,7 +2548,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.9.4';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.10.0';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2937,8 +2965,12 @@ function routeTick(lat, lon) {
     }
   } else offRouteSince = 0;
 }
+// v0.9.10.0: the routing backend decides which preferences are honourable. The osrm-demo supports
+// none (live-checked: exclude=* returns HTTP 400); the slice-2 Cruise routing server honours all
+// three and routeParams() then sends them - every route request, including reroutes, flows through here.
+function routeParams() { return ''; }
 async function fetchRoute(oLat, oLon) {
-  const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${oLon},${oLat};${DEST.lon},${DEST.lat}?overview=full&geometries=geojson&steps=true`);
+  const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${oLon},${oLat};${DEST.lon},${DEST.lat}?overview=full&geometries=geojson&steps=true${typeof routeParams === 'function' ? routeParams() : ''}`);
   const j = await r.json();
   const rt = j.routes && j.routes[0];
   if (!rt) throw new Error('no route');
@@ -3030,7 +3062,7 @@ function barSync() {   // PARK is live only while there is something to end; the
   if (pk) pk.disabled = !(cruising || DEST || PICK);
   if (ch) ch.hidden = !cruising;
 }
-function hideMiniCards() { for (const id of ['searchcard', 'followlist']) { const el = document.getElementById(id); if (el) el.hidden = true; } }
+function hideMiniCards() { for (const id of ['searchcard', 'followlist', 'rprefmenu']) { const el = document.getElementById(id); if (el) el.hidden = true; } }
 function searchToggle() {
   const c = document.getElementById('searchcard'), open = c.hidden;
   hideMiniCards();
@@ -3072,8 +3104,36 @@ function paintPick() {
   if (!PICK) { el.hidden = true; el.innerHTML = ''; return; }
   const ok = level().n >= 4;
   el.hidden = false;
-  el.innerHTML = `<div class="cr-row-between"><div style="min-width:0"><p class="cr-card-title">${esc(PICK.name)}</p><p class="cr-small">${esc(PICK.sub || '')}</p></div><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="pickclear">Clear</button></div>
+  el.innerHTML = `<div class="cr-row-between"><div style="min-width:0"><p class="cr-card-title">${esc(PICK.name)}</p><p class="cr-small">${esc(PICK.sub || '')}</p></div><div class="cr-dest-actions"><button class="cr-cogbtn" data-act="routeprefs" aria-label="Route preferences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 13.5a7.9 7.9 0 0 0 0-3l2-1.5-2-3.4-2.3 1a8 8 0 0 0-2.6-1.5L14 2.5h-4l-.5 2.6a8 8 0 0 0-2.6 1.5l-2.3-1-2 3.4 2 1.5a7.9 7.9 0 0 0 0 3l-2 1.5 2 3.4 2.3-1a8 8 0 0 0 2.6 1.5l.5 2.6h4l.5-2.6a8 8 0 0 0 2.6-1.5l2.3 1 2-3.4-2-1.5z"/></svg></button><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="pickclear">Clear</button></div></div>
   <div class="cr-row2"><button class="cr-btn cr-lead${ok ? '' : ' locked'}" data-act="leadroute" aria-disabled="${!ok}">LEAD ROUTE</button><button class="cr-btn" data-act="privroute">PRIVATE ROUTE</button></div>${ok ? '' : '<p class="cr-lockhint">Lead routes (a convoy others can join) unlock at Veteran tier. Private routes are open to everyone.</p>'}`;
+}
+// v0.9.10.0 ROUTE PREFS: cog on the destination card opens the three toggles (Olly's spec).
+// They persist to the account and re-route on change; the coming-soon tag is honest until the
+// Cruise routing server (slice 2) honours them - the osrm-demo backend supports none.
+const RPREF_ROWS = [
+  { k: 'avoid_tolls', label: 'Avoid tolls', hint: 'Toll roads, bridges and tunnels' },
+  { k: 'avoid_bumps', label: 'Avoid speed bumps', hint: 'Known bumps, humps, tables and cushions' },
+  { k: 'main_roads', label: 'Main roads only', hint: 'Prefer highways and arterials over back streets' }];
+function routePrefMenu() {
+  let el = document.getElementById('rprefmenu');
+  if (!el) { el = document.createElement('div'); el.id = 'rprefmenu'; el.hidden = true; document.getElementById('map-wrap').appendChild(el); }
+  if (!el.hidden) { el.hidden = true; return; }
+  hideMiniCards();
+  const P = typeof getRoutePrefs === 'function' ? getRoutePrefs() : {};
+  el.innerHTML = '<p class="cr-card-title">Route preferences</p>' + RPREF_ROWS.map(r =>
+    `<button class="cr-rpref" data-act="routepref" data-arg="${r.k}" aria-pressed="${!!P[r.k]}"><span class="cr-rpref-sw">${P[r.k] ? '\u25cf' : '\u25cb'}</span><span style="min-width:0"><b>${r.label}</b><small>${r.hint}</small></span><span class="cr-chip">coming soon</span></button>`).join('') +
+    '<p class="cr-small">Saved to your account \u00b7 applies to private and lead routes \u00b7 honoured once the Cruise routing server ships</p>';
+  el.hidden = false;
+}
+async function routePrefToggle(k) {
+  const P = typeof getRoutePrefs === 'function' ? getRoutePrefs() : {};
+  if (typeof setRoutePref === 'function') await setRoutePref(k, !P[k]);
+  const el = document.getElementById('rprefmenu'); if (el) { el.hidden = true; }
+  routePrefMenu();   // reopen in the new state
+  if (DEST) {   // preferences must affect the actual route incl. recalculation, not just the UI
+    const convoy = typeof CONVOY_ROUTE !== 'undefined' && CONVOY_ROUTE;
+    routeTo(DEST, !!S.convoy, convoy ? ROUTE_TITLE : undefined);
+  }
 }
 function clearPick(keepBar) {
   PICK = null;
@@ -3095,7 +3155,7 @@ function pickRoute(lead) {
   el.addEventListener('touchstart', e => {
     cancel();
     if (e.touches.length !== 1) return;
-    if (e.target.closest && e.target.closest('.cr-mapbtn,.cr-mini-topbar,.cr-mini-card,#destpick,#routecard,#carpick,.maplibregl-marker,.maplibregl-ctrl,.maplibregl-popup')) return;
+    if (e.target.closest && e.target.closest('.cr-mapbtn,.cr-mini-topbar,.cr-mini-card,#destpick,#routecard,#carpick,#rprefmenu,.maplibregl-marker,.maplibregl-ctrl,.maplibregl-popup')) return;
     sx = e.touches[0].clientX; sy = e.touches[0].clientY;
     t = setTimeout(() => { t = 0; longPress(sx, sy); }, 500);
   }, { passive: true });
@@ -3413,6 +3473,8 @@ document.addEventListener('click', ev => {
     case 'mjoin': joinMenu(); return;
     case 'mjoinpick': joinPick(g); return;
     case 'msignal': sendSignal(); return;
+    case 'routeprefs': routePrefMenu(); return;
+    case 'routepref': routePrefToggle(g); return;
     case 'sigaccept': { hideSignalCard(); joinPick(g); return; }
     case 'sigdecline': hideSignalCard(); return;
     case 'mcrewcard': if (typeof openUserCard === 'function') openUserCard(g); return;
