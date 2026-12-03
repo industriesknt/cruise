@@ -440,12 +440,15 @@ body { overflow:hidden; }
 #routecard .cr-rc-x { position:absolute; bottom:8px; right:8px; width:28px; height:28px; border-radius:50%; background:rgba(255,255,255,.06); border:1px solid var(--line); color:#aeb8c4; font:400 18px/26px 'Inter',Arial; padding:0; cursor:pointer; }
 #map-wrap.navmode #routecard .cr-rc-text { padding-right:36px; }
 /* v0.9.1 cruising list: sits under the Cruising pill; 35% opacity once more than 2 people are on it */
-#crewlist { position:absolute; left:12px; top:104px; z-index:7; max-width:62%; background:rgba(7,9,11,.9); border:1px solid var(--line); border-radius:14px; padding:6px 10px; transition:opacity .2s; }
+/* v0.9.9 Forza convoy HUD: narrow panel, thin cyan header, tight name rows, no big rounded cards */
+#crewlist { position:absolute; left:12px; top:104px; z-index:7; width:148px; background:rgba(7,9,11,.84); border:1px solid rgba(69,200,255,.38); border-radius:8px; padding:4px 9px 5px; transition:opacity .2s; }
 #crewlist.faded { opacity:.35; }
-.cr-crew-title { font:800 9px 'Inter',Arial; letter-spacing:.12em; text-transform:uppercase; color:#8d998c; padding:2px 0 4px; }
-.cr-crew-row { display:flex; justify-content:space-between; gap:10px; width:100%; background:none; border:0; border-top:1px solid #1a222a; color:#fff; font:600 12px 'Inter',Arial; padding:5px 0; text-align:left; }
+.cr-crew-head { display:flex; justify-content:space-between; align-items:center; font:800 9px 'Inter',Arial; letter-spacing:.14em; text-transform:uppercase; color:#45c8ff; border-bottom:1px solid rgba(69,200,255,.32); padding:1px 0 4px; margin-bottom:1px; }
+.cr-crew-row { display:block; width:100%; background:none; border:0; color:#fff; font:600 12px 'Inter',Arial; padding:3px 0; text-align:left; }
 button.cr-crew-row { cursor:pointer; }
-.cr-crew-row small { color:#8d998c; font-weight:400; font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cr-crew-row.lead, .cr-crew-row.lead b { color:#45c8ff; }
+.cr-crew-crown { font-size:10px; margin-right:4px; }
+.cr-crew-row b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
 /* v0.9.3 shared car card (Profile garage + Mini Map) */
 .cr-cc { cursor:default; align-items:stretch; }
@@ -915,6 +918,16 @@ const rpc = (n, b) => api("POST", "rpc/" + n, b || {});
 // ---- mock backend (only with ?mock=1) ----
 let MOCK_CARS = [{ id: "c1", make: "Nissan", model: "Silvia S14", year: 1996, plate: "OLLY14", is_favorite: false }, { id: "c2", make: "Nissan", model: "S13 Barra", year: 1993, plate: null, is_favorite: true }];   // favourite is the second car so ordering is visible
 let MOCK_PHOTOS = [];
+// v0.9.9 mock cruise session: MOCK_SESS mirrors the migration K payload { id, members:[{handle,car,leader,me}] }
+let MOCK_SESS = null;
+const MOCK_SHARE = { jess_barra: "public", kai_gtr: "friends", mia_s13: "friends" };   // kai friended me but I did not friend back (not mutual, not joinable); mia is mutual
+function mockSessPayload() { return MOCK_SESS ? { id: MOCK_SESS.id, members: MOCK_SESS.members.map(m => Object.assign({}, m)) } : null; }
+function mockSessLeave() {
+  if (!MOCK_SESS) return;
+  MOCK_SESS.members = MOCK_SESS.members.filter(m => !m.me);
+  if (!MOCK_SESS.members.length) { MOCK_SESS = null; return; }
+  if (!MOCK_SESS.members.some(m => m.leader)) MOCK_SESS.members[0].leader = true;   // leader left: longest-cruising member takes over
+}
 function mockApi(method, path, body) {
   const lat = parseFloat(QS0.get("lat") || "-27.68"), lon = parseFloat(QS0.get("lon") || "153.04");
   if (path.startsWith("profiles")) return Promise.resolve([{ handle: "olly", share_mode: "public" }]);
@@ -944,6 +957,26 @@ function mockApi(method, path, body) {
     { handle: "jess_barra", car: "2007 Ford Falcon XR6T", lat: lat + 0.0012, lon: lon + 0.0009, heading: 40, age_s: 12 },
     { handle: "kai_gtr", car: "1992 Nissan R32 GT-R", lat: lat - 0.0010, lon: lon + 0.0016, heading: 200, age_s: 30 },
     { handle: "mia_s13", car: "1993 Nissan S13", lat: lat + 0.0006, lon: lon - 0.0017, heading: 90, age_s: 8 }].concat(window.MOCK_EXTRA_NEARBY || []));
+  if (path === "rpc/cruise_join") {
+    const h = body.p_handle, feed = [{ handle: "jess_barra", car: "2007 Ford Falcon XR6T" }, { handle: "kai_gtr", car: "1992 Nissan R32 GT-R" }, { handle: "mia_s13", car: "1993 Nissan S13" }];
+    const t = feed.find(c => c.handle === h);
+    const mutual = u => MOCK_SOC.follows.some(f => f[0] === "olly" && f[1] === u) && MOCK_SOC.follows.some(f => f[0] === u && f[1] === "olly");
+    if (!t || (MOCK_SOC.hidden || []).includes(h)) return Promise.reject(new Error("not_available"));
+    const sm = MOCK_SHARE[h] || "public";
+    if (sm === "friends" && !mutual(h)) return Promise.reject(new Error("not_available"));
+    mockSessLeave();
+    if (!MOCK_SESS || !MOCK_SESS.members.some(m => m.handle === h)) MOCK_SESS = { id: "s1", members: [{ handle: h, car: t.car, leader: true, me: false }] };
+    MOCK_SESS.members.push({ handle: "olly", car: CRUISE.car || "Test car", leader: false, me: true });
+    return Promise.resolve(mockSessPayload());
+  }
+  if (path === "rpc/cruise_leave") { mockSessLeave(); return Promise.resolve(null); }
+  if (path === "rpc/cruise_remove") {
+    if (!MOCK_SESS || !MOCK_SESS.members.some(m => m.me && m.leader)) return Promise.reject(new Error("not_leader"));
+    MOCK_SESS.members = MOCK_SESS.members.filter(m => m.handle !== body.p_handle || m.me);
+    if (!MOCK_SESS.members.length) MOCK_SESS = null;
+    return Promise.resolve(null);
+  }
+  if (path === "rpc/cruise_session") return Promise.resolve(mockSessPayload());
   return Promise.resolve(null);
 }
 
@@ -1449,6 +1482,50 @@ function watchdogStart() {
 function watchdogStop() { if (CRUISE.watchdogId) { clearInterval(CRUISE.watchdogId); CRUISE.watchdogId = 0; } }
 
 // ---- start / stop ----
+// ---- v0.9.9 cruise session: the shared Cruising List. The 5s push loop polls cruise_session;
+// crewSet (port.js) repaints the HUD; diffs between polls drive the toasts. Migration K is the server half.
+let SESS = null, sessBusy = false, selfLeave = false, sessRemoved = null;
+async function sessSync() {
+  if (!SESSION || !CRUISE.active) { if (SESS) { SESS = null; if (typeof crewSet === "function") crewSet(null); } return; }
+  if (sessBusy) return; sessBusy = true;
+  try { sessApply(await rpc("cruise_session", {})); } catch (e) {} finally { sessBusy = false; }
+}
+function sessApply(s) {
+  const prev = SESS, prevMap = new Map(prev ? prev.members.map(m => [m.handle, m]) : []);
+  SESS = s;
+  const cur = new Map(s ? s.members.map(m => [m.handle, m]) : []);
+  const myH = ME && ME.handle;
+  if (typeof crewSet === "function") crewSet(s);
+  if (prev && (!s || s.id !== prev.id)) { if (!selfLeave) say("Cruise ended"); }
+  if (s) {
+    if (prev && prev.id === s.id) cur.forEach((m, h) => { if (!prevMap.has(h) && !m.me) say(h + " joined the cruise"); });
+    if (prev && prev.id === s.id) prevMap.forEach((m, h) => { if (!cur.has(h) && !m.me && h !== sessRemoved) say(h + " left the cruise"); });
+    const pl = prev && prev.id === s.id ? prev.members.find(m => m.leader) : null;
+    const cl = s.members.find(m => m.leader);
+    if (pl && cl && pl.handle !== cl.handle) say(cl.handle === myH ? "You now lead the cruise" : cl.handle + " now leads the cruise");
+  }
+  selfLeave = false; sessRemoved = null;
+}
+async function cruiseJoin(h) {
+  selfLeave = true;   // switching cruises is my own move, never an "ended" toast
+  try { sessApply(await rpc("cruise_join", { p_handle: h })); return true; }
+  catch (e) { selfLeave = false; say(h + " is not open to join right now"); return false; }
+}
+async function cruiseLeave() {
+  if (!SESS) return;
+  selfLeave = true;
+  try { await rpc("cruise_leave", {}); } catch (e) {}
+  sessApply(null);
+}
+async function cruiseRemove(h) {
+  try { await rpc("cruise_remove", { p_handle: h }); say(h + " removed from the cruise"); sessRemoved = h; await sessSync(); if (typeof ucRepaint === "function") ucRepaint(); }
+  catch (e) { say("Could not remove " + h); }
+}
+window.__sessCtl = {
+  leader: () => !!(SESS && SESS.members.some(m => m.me && m.leader)),
+  member: h => !!(SESS && SESS.members.some(m => m.handle === h && !m.me))
+};
+
 function cruiseStart() {
   statusEl.innerHTML = `Cruising in <b>${CRUISE.car}</b> · getting location\u2026`;
   hasFix = false;   // first fix after a car pick always snaps the camera to the driver
@@ -1472,6 +1549,7 @@ function cruiseStop() {
   nearbyRows = null; if (typeof paintNearby === "function") paintNearby();
   statusEl.textContent = "Not cruising yet.";
   if (was && SESSION && !MOCK) rpc("stop_cruising").catch(() => {});
+  if (was && SESSION) cruiseLeave();   // parking ends my seat in any cruise session
   if (typeof routeCardSync === "function") routeCardSync();
 }
 
@@ -1569,6 +1647,7 @@ function tick(pos) {
         nearbyRows = rows || []; paintNearbyStrip(nearbyRows);
         // Olly 4:09: only paint live dots - anything older than 25s (5 missed 5s uploads) is gone
         paintCruisers((cr || []).filter(c => c.age_s == null || c.age_s <= 25));
+        sessSync();   // v0.9.9: piggyback the cruise-session poll on the same 5s tick
       })
       .catch(err => { statusEl.textContent = "Location works, server said: " + err.message; });
   } else {
@@ -1580,6 +1659,15 @@ function tick(pos) {
 if (MOCK && QS0.get("fake")) pickCar("Test car");
 // test/debug handle (mock builds only): lets the suite drive the lifecycle directly
 if (MOCK) window.__cruise = { s: CRUISE, start: cruiseStart, stop: cruiseStop, pause: cruisePause, resume: cruiseResume, gpsError: onGpsError, feedStop, feedStart, feedRestart };
+if (MOCK) window.__mockCruise = {   // test hook: simulate the other phones in the session
+  join: (h, car) => {   // another cruiser joins MY cruise (I lead when I was solo)
+    if (!MOCK_SESS) MOCK_SESS = { id: "s1", members: [{ handle: "olly", car: CRUISE.car || "Test car", leader: true, me: true }] };
+    if (!MOCK_SESS.members.some(m => m.handle === h)) MOCK_SESS.members.push({ handle: h, car: car || "Test car", leader: false, me: false });
+  },
+  leave: h => { if (!MOCK_SESS) return; MOCK_SESS.members = MOCK_SESS.members.filter(m => m.handle !== h); if (!MOCK_SESS.members.length) MOCK_SESS = null; else if (!MOCK_SESS.members.some(m => m.leader)) MOCK_SESS.members[0].leader = true; },
+  end: () => { MOCK_SESS = null; }
+};
+window.__cruise.join = cruiseJoin; window.__cruise.leave = cruiseLeave; window.__cruise.remove = cruiseRemove; window.__cruise.sessSync = sessSync; window.__cruise.sess = () => SESS;
 
 // ---- XP (v0.9.4). All XP lives on the server: one ledger, written only by award_xp(). The app never keeps its own total. ----
 const XP = { ok: false, log: [], boards: [], boardsAt: 0, board: 0, rows: null, busy: false };
@@ -1908,11 +1996,12 @@ function ucInner(card, handle) {
   const c = card.car, st = card.state;
   return `<div class="cr-ucard" data-ucard="${esc(card.handle)}">${x}<p class="cr-card-title">${esc(card.handle)}</p>
   ${c ? carCardHtml(c, 0, { cls: "cr-cc-pop", main: act("sub", "ucar"), aria: "View " + c.make + " " + c.model, cover: (c.photos || []).length ? { path: c.photos[0].path, url: c.photos[0].url } : null }) : '<p class="cr-small">No car added yet.</p>'}
-  <div class="cr-ububbles"><button class="cr-btn cr-btn-sm" id="uc-view" data-act="sub" data-arg="ucar" ${c ? "" : "disabled"}>View vehicle</button><button class="cr-btn cr-btn-sm" id="uc-friend" data-state="${st}" ${st === "friended" || st === "friends" ? 'data-variant="done"' : ""} data-act="ucfriend">${FR_LABEL[st] || "Add friend"}</button></div>${SOC.msg ? `<p class="cr-small" style="margin-top:6px">${esc(SOC.msg)}</p>` : ""}</div>`;
+  <div class="cr-ububbles"><button class="cr-btn cr-btn-sm" id="uc-view" data-act="sub" data-arg="ucar" ${c ? "" : "disabled"}>View vehicle</button><button class="cr-btn cr-btn-sm" id="uc-friend" data-state="${st}" ${st === "friended" || st === "friends" ? 'data-variant="done"' : ""} data-act="ucfriend">${FR_LABEL[st] || "Add friend"}</button></div>${typeof window.__sessCtl === "object" && window.__sessCtl.leader() && window.__sessCtl.member(card.handle) ? `<div class="cr-ububbles"><button class="cr-btn cr-btn-sm" data-variant="ghost" data-act="uckick">Remove from cruise</button></div>` : ""}${SOC.msg ? `<p class="cr-small" style="margin-top:6px">${esc(SOC.msg)}</p>` : ""}</div>`;
 }
 async function openUserCard(handle) {
   ucCloseAll(); SOC.msg = ""; SOC.handle = handle;
-  const m = dotMarkers.get(handle); if (!m || !map) return;
+  const m = dotMarkers.get(handle) || (map ? { getLngLat: () => map.getCenter() } : null);   // v0.9.9: cruise members can lack a live dot (aged out of the feed); the card still opens, centred on the map
+  if (!m || !map) return;
   const cw = Math.min(300, window.innerWidth - 16);
   SOC.popup = new maplibregl.Popup({ closeButton: false, maxWidth: cw + "px", offset: 12, anchor: "bottom", className: "cr-upop" })
     .setLngLat(m.getLngLat()).setHTML(ucInner("loading", handle)).addTo(map);
@@ -2148,7 +2237,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.8.4';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > this one
+const BETA_VERSION = '0.9.9';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -2754,43 +2843,60 @@ function chaseFollowed(lat, lon) {
   const p = map.project([lon, lat]), c = map.unproject([p.x, p.y - map.getContainer().clientHeight * DOT_ANCHOR]);
   map.jumpTo({ center: [c.lng, c.lat] });
 }
-// v0.9.1 CRUISING LIST: the crew you have joined. Joining someone adds them (real handle + car from the live feed); you are always first.
-// More than 2 people on the list = the whole list drops to 35% opacity (Olly: 65% transparent). Members who go offline drop off.
-const CREW = new Map();
+// v0.9.9 CRUISING LIST: a Forza-style convoy HUD, upper-left under the "Cruising:" indicator.
+// beta.js polls the shared session (migration K) and crewSet is the one writer of CREW, so every
+// participant sees the same list, count and leader. More than 2 people = 35% opacity (Olly v0.9.1).
+const CREW = new Map();   // handle -> { car, leader }
+let SESS_ME_LEADER = false;
 function crewEl() {
   let el = document.getElementById('crewlist');
   if (!el) { el = document.createElement('div'); el.id = 'crewlist'; el.hidden = true; document.getElementById('map-wrap').appendChild(el); }
   return el;
 }
+function crewSet(sess) {
+  try {
+    CREW.clear(); SESS_ME_LEADER = false;
+    if (sess && sess.members) sess.members.forEach(m => {
+      if (m.me) { SESS_ME_LEADER = !!m.leader; return; }
+      CREW.set(m.handle, { car: m.car, leader: !!m.leader });
+    });
+    crewPaint();
+  } catch (e) {}
+}
 function crewPaint() {
   const el = crewEl(), cruising = typeof CRUISE !== 'undefined' && CRUISE.active;
   if (!cruising || !CREW.size) { el.hidden = true; el.innerHTML = ''; return; }
-  const ref = lastPos || { lat: map.getCenter().lat, lon: map.getCenter().lng };
-  const rows = [`<div class="cr-crew-row me"><b>You</b><small>${esc(CRUISE.car || '')}</small></div>`];
-  CREW.forEach((m, h) => { const s = dotSm.get(h); rows.push(`<button class="cr-crew-row" data-act="mjoinpick" data-arg="${esc(h)}"><b>${esc(h)}</b><small>${esc(m.car || 'Car not shown')}${s ? ' \u00b7 ' + fmtDist(hav(ref.lat, ref.lon, s.lat, s.lon)) : ''}</small></button>`); });
-  el.innerHTML = '<div class="cr-crew-title">Cruising together \u00b7 ' + (CREW.size + 1) + '</div>' + rows.join('');
-  el.classList.toggle('faded', CREW.size + 1 > 2);
+  const mem = [{ h: null, me: true, leader: SESS_ME_LEADER }];
+  CREW.forEach((m, h) => mem.push({ h, me: false, leader: !!m.leader }));
+  mem.sort((a, b) => (b.leader ? 1 : 0) - (a.leader ? 1 : 0));   // leader first
+  const rows = mem.map(m => {
+    const crown = m.leader ? '<span class="cr-crew-crown">\u265B</span>' : '';
+    const cls = 'cr-crew-row' + (m.leader ? ' lead' : '');
+    const inner = `<b>${crown}${m.me ? 'You' : esc(m.h)}</b>`;
+    return m.me ? `<div class="${cls}">${inner}</div>` : `<button class="${cls}" data-act="mcrewcard" data-arg="${esc(m.h)}">${inner}</button>`;
+  }).join('');
+  el.innerHTML = '<div class="cr-crew-head"><span>CRUISING</span><span>' + mem.length + '</span></div>' + rows;
+  el.classList.toggle('faded', mem.length > 2);
   el.hidden = false;
 }
-function crewSync(list) { try { crewSync2(list); } catch (e) {} }
-function crewSync2(list) {   // called on every nearby refresh: drop members who are no longer live, refresh cars
-  let ch = false;
-  const live = new Map((list || []).map(c => [c.handle, c]));
-  CREW.forEach((m, h) => { if (!live.has(h)) { CREW.delete(h); ch = true; } else if (live.get(h).car !== m.car) { m.car = live.get(h).car; ch = true; } });
-  if (ch || CREW.size) crewPaint();
+function crewSync(list) {   // nearby refresh: keep member car labels fresh; membership itself is session-driven
+  try {
+    let ch = false;
+    const live = new Map((list || []).map(c => [c.handle, c]));
+    CREW.forEach((m, h) => { if (live.has(h) && live.get(h).car !== m.car) { m.car = live.get(h).car; ch = true; } });
+    if (ch) crewPaint();
+  } catch (e) {}
 }
-function crewClear() { try { CREW.clear(); crewPaint(); } catch (e) {} }
-function joinPick(h) {
+function crewClear() { try { CREW.clear(); SESS_ME_LEADER = false; crewPaint(); } catch (e) {} }
+async function joinPick(h) {
   hideMiniCards();
   const s = dotSm.get(h);
   if (!s) { say(h + ' is not live any more'); return; }
-  const lv = (typeof LIVE !== 'undefined' ? LIVE : []).find(c => c.handle === h);
-  if (!CREW.has(h)) CREW.set(h, { car: lv && lv.car });
-  crewPaint();
+  const ok = typeof cruiseJoin === 'function' ? await cruiseJoin(h) : true;
+  if (!ok) return;
   FOLLOW_H = h; setUserFree(true);
   carstateName.textContent = 'Following: ' + h;
   chaseFollowed(s.lat, s.lon);
-  say('Following ' + h);
 }
 function endFollow(silent) {
   if (!FOLLOW_H) return;
@@ -2990,6 +3096,8 @@ document.addEventListener('click', ev => {
     case 'adminback': if (typeof closeAdminUser === 'function') closeAdminUser(); return;
     case 'mjoin': joinMenu(); return;
     case 'mjoinpick': joinPick(g); return;
+    case 'mcrewcard': if (typeof openUserCard === 'function') openUserCard(g); return;
+    case 'uckick': if (typeof cruiseRemove === 'function' && typeof SOC !== 'undefined' && SOC.handle) cruiseRemove(SOC.handle); return;
     case 'msearch': searchToggle(); return;
     case 'searchpick': { const r = SEARCH_RES[+g]; if (r) destPicked(r); return; }
     case 'pickclear': clearPick(); return;
