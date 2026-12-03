@@ -1005,6 +1005,7 @@ function mockApi(method, path, body) {
   }
   if (path === "rpc/set_route_prefs") { MOCK_RPREFS = { avoid_tolls: !!body.p_tolls, avoid_bumps: !!body.p_bumps, main_roads: !!body.p_main }; return Promise.resolve(Object.assign({}, MOCK_RPREFS)); }
   { const x = mockSocial(path, body); if (x) return x; }
+  { const x = typeof mockClubs === "function" ? mockClubs(path, body) : null; if (x) return x; }   // clubs (beta/clubsys.js)
   { const x = mockXp(path, body); if (x) return x; }   // XP, leaderboards and their admin functions (beta/xp.js)
   { const x = mockProg(path, body); if (x) return x; }   // progression: my_progression (beta/prog.js)
   { const x = mockDisc(path, body); if (x) return x; }   // road discovery (beta/prog.js)
@@ -1122,6 +1123,8 @@ async function loadMe() {
   await loadXp();
   await loadProgression(true);   // ranks + achievements + challenges (v0.9.9.2)
   loadSocial();
+  if (typeof csSync === "function") csSync(true);   // clubs load with the rest of sign-in so the Clubs tab never shows the demo list to a signed-in user
+  if (typeof csHandleLink === "function") csHandleLink();   // ?club=TOKEN invite link opens the club's join screen
   hideAuth(); renderCars(); draw();
   return true;
 }
@@ -1415,6 +1418,7 @@ async function deletePhoto(id) {
 // pages: the car page (cover hero, specs, build sheet) and the gallery. Called from vSub.
 function betaSub(d) {
   { const sx = socialSub(d); if (sx != null) return sx; }
+  { const cx = typeof clubSub === "function" ? clubSub(d) : null; if (cx != null) return cx; }   // club page + MANAGE area (beta/clubsys.js)
   if (d.sub === "boards") return boardsScreenHtml();
   if (d.sub !== "mycar" && d.sub !== "photos") return null;
   const c = MY_CARS.find(x => String(x.id) === d.arg);
@@ -1840,7 +1844,7 @@ async function loadAcct() {
   catch (e) { S.acct = { host: false, runner: false, plan: null }; }   // migration R not applied yet: nothing unlocks
 }
 function clubSubmitHook(f) {
-  return rpc("create_club", { p_name: f.name.trim(), p_style: f.style, p_location: f.where.trim(), p_rules: f.rules || "", p_description: (f.desc || "").slice(0, 150), p_visibility: f.vis, p_nights: f.nights, p_photos: [] })
+  return rpc("create_club", { p_name: f.name.trim(), p_style: f.style, p_location: f.where.trim(), p_rules: f.rules || "", p_description: (f.desc || "").slice(0, 150), p_visibility: f.vis, p_nights: f.nights, p_listing: f.vis === "invite" ? f.listing || "listed" : "listed", p_photos: [] })
     .catch(e => { throw new Error(/club_runner_required/.test(e.message) ? "This account cannot run a club yet." : /duplicate|unique/.test(e.message) ? "That club name is taken." : "Could not create the club. Try again."); });
 }
 
@@ -2561,7 +2565,7 @@ const ago2 = s => { const m = Math.round((Date.now() - new Date(s).getTime()) / 
 function notifsHtml() {
   const it = SOC.notif.items;
   return `${subHead("Back")}${title("Notifications")}
-  ${it.length ? it.map(n => `<div class="cr-card cr-nrow" data-new="${!n.seen}"><div style="min-width:0;flex:1"><p class="cr-card-title">${esc(n.handle)}</p><p class="cr-small">${LBL.admiresYou} \u00b7 ${ago2(n.at)}</p></div>${n.state === "friends" ? '<span class="cr-chip">Friends</span>' : `<button class="cr-btn cr-btn-sm" ${act("socact", "add", n.handle)}>Add friend</button>`}</div>`).join("") : `<p class="cr-note">${LBL.bellEmpty}</p>`}`;
+  ${it.length ? it.map(n => n.kind === "club" && typeof clubNoticeHtml === "function" ? clubNoticeHtml(n) : `<div class="cr-card cr-nrow" data-new="${!n.seen}"><div style="min-width:0;flex:1"><p class="cr-card-title">${esc(n.handle)}</p><p class="cr-small">${LBL.admiresYou} \u00b7 ${ago2(n.at)}</p></div>${n.state === "friends" ? '<span class="cr-chip">Friends</span>' : `<button class="cr-btn cr-btn-sm" ${act("socact", "add", n.handle)}>Add friend</button>`}</div>`).join("") : `<p class="cr-note">${LBL.bellEmpty}</p>`}`;
 }
 function friendsLinkHtml() {
   const L = SOC.lists; if (!L) return "";
@@ -2618,8 +2622,8 @@ function mockSocial(path, body) {
   if (n === "add_friend") { const u = body.p_handle; if (!vis(u) && !has(u, me)) return no("not_available"); if (!has(me, u)) { M.follows.push([me, u]); M.seen[me + ">" + u] = false; } return ok({ state: st(u) }); }
   if (n === "remove_friend") { M.follows = M.follows.filter(f => !(f[0] === me && f[1] === body.p_handle)); return ok({ state: st(body.p_handle) }); }
   if (n === "remove_admirer") { M.follows = M.follows.filter(f => !(f[0] === body.p_handle && f[1] === me)); return ok({ state: st(body.p_handle) }); }
-  if (n === "my_notifications") { const items = M.follows.filter(f => f[1] === me).map(f => ({ handle: f[0], at: new Date(Date.now() - 600000).toISOString(), seen: M.seen[f[0] + ">" + me] !== false, state: st(f[0]) })); return ok({ unread: items.filter(i => !i.seen).length, items }); }
-  if (n === "ack_notifications") { Object.keys(M.seen).forEach(k => { if (k.endsWith(">" + me)) M.seen[k] = true; }); return ok(null); }
+  if (n === "my_notifications") { const items = M.follows.filter(f => f[1] === me).map(f => ({ kind: "friend", handle: f[0], at: new Date(Date.now() - 600000).toISOString(), seen: M.seen[f[0] + ">" + me] !== false, state: st(f[0]) })).concat(typeof mockClubNotices === "function" ? mockClubNotices(me) : []); return ok({ unread: items.filter(i => !i.seen).length, items }); }
+  if (n === "ack_notifications") { Object.keys(M.seen).forEach(k => { if (k.endsWith(">" + me)) M.seen[k] = true; }); if (typeof MOCK_CLUBS !== "undefined") MOCK_CLUBS.notices.forEach(x => { if (x.user === me) x.seen = true; }); return ok(null); }
   if (n === "my_friends") {
     const names = new Set(); M.follows.forEach(f => { if (f[0] === me) names.add(f[1]); if (f[1] === me) names.add(f[0]); });
     const rows = [...names].map(h => ({ handle: h, i: has(me, h), t: has(h, me), at: new Date().toISOString() }));
@@ -2629,6 +2633,245 @@ function mockSocial(path, body) {
   return null;
 }
 updateBell();
+
+// ---- CLUB SYSTEM (v0.9.13.0, notes 30-33): membership, requests through the bell, leader MANAGE area, invite links. ----
+// One server source of truth (migrations W + X). Every view reads CS.list / CS.manage / the bell feed and every action re-reads
+// them, so the Clubs tab, club page, MANAGE, bell and Profile move together. A 5 s poll keeps them live (same cadence as the bell).
+const CS = { list: [], loaded: false, ok: false, manage: null, manageId: null, tab: "members", form: null, confirm: "", msg: "", busy: false, sig: "", preview: null };
+const csStyle = v => (CLUB_STYLES.find(s => s[0] === v) || [0, v])[1];
+const csClub = id => CS.list.find(c => c.id === id) || null;
+// pending requests per club come from the bell feed itself (one source), so the badge and the bell can never disagree
+const csPending = id => (SOC.notif.items || []).filter(n => n.kind === "club" && n.type === "join_request" && n.req_status === "pending" && (!id || n.club_id === id));
+const csLink = t => location.origin + location.pathname + "?club=" + t;
+async function csLoadList() {
+  try { CS.list = (await rpc("list_clubs")) || []; CS.ok = true; } catch (e) { CS.ok = false; }
+  CS.loaded = true;
+}
+async function csLoadManage() {
+  if (!CS.manageId) return;
+  try { CS.manage = await rpc("club_manage", { p_club: CS.manageId }); }
+  catch (e) { if (/not_leader|not_available/.test(e.message)) { CS.manage = null; CS.manageId = null; if (cur.sub === "manage") { navStack = []; show({ v: "view-clubs" }); say("You can't manage that club."); } } }
+}
+// everything a screen shows about clubs, as one string: redraw only when it really changed (and never over a form being typed in)
+const csSig = () => JSON.stringify([CS.list, CS.manage, csPending().map(n => n.club_id + n.handle), CS.preview, CS.confirm, CS.msg]);
+const csOnClubScreen = () => !cur.sub ? (cur.v === "view-clubs" || cur.v === "view-profile") : ["rclub", "manage", "notifs"].includes(cur.sub);
+async function csSync(force) {
+  if (!ME) return;
+  await Promise.all([csLoadList(), refreshNotifs(), csLoadManage()]);
+  const s = csSig();
+  if (force || (s !== CS.sig && csOnClubScreen())) {
+    const editing = cur.sub === "manage" && CS.tab === "edit" && !force;
+    CS.sig = s; if (!editing) draw();
+  } else CS.sig = s;
+}
+setInterval(() => { if (ME && !document.hidden) csSync(); }, 5000);
+// ---- views ----
+function csBtn(c) {
+  if (c.is_owner) return `<button class="cr-btn cr-btn-sm" ${act("cs", "manage", c.id)}>MANAGE</button>`;
+  if (c.my_status === "active") return `<button class="cr-btn cr-btn-sm" data-variant="done" ${act("cs", "open", c.id)}>Joined ✓</button>`;
+  if (c.my_status === "pending") return `<button class="cr-btn cr-btn-sm" data-variant="done" ${act("cs", "cancel", c.id)}>Requested · tap to cancel</button>`;
+  return `<button class="cr-btn cr-btn-sm" ${act("cs", "join", c.id)}>${c.visibility === "invite" ? "Request to join" : "Join"}</button>`;
+}
+function clubsRealHtml() {
+  if (typeof ME === "undefined" || !ME) return null;   // demo mode keeps the old list
+  if (!CS.loaded) return `<p class="cr-note">Loading…</p>`;
+  if (!CS.ok) return `<p class="cr-note">Clubs are not available right now. Try again in a bit.</p>`;
+  return CS.list.map(c => `<div class="cr-card" data-club="${c.id}"><div class="cr-row-between"><button class="cr-link" ${act("cs", "open", c.id)} style="font-size:15px;color:#fff;text-transform:uppercase">${esc(c.name)}</button><span class="cr-chip">${c.visibility === "invite" ? "Invite only" : "Public"}</span></div>
+    <p class="cr-small" style="margin-top:6px">${c.locked ? "Details are hidden until the leader accepts you." : esc(c.description || csStyle(c.style))}</p>
+    <p class="cr-small"><b>${c.members}</b> member${c.members === 1 ? "" : "s"} · ${esc(csStyle(c.style))}</p>
+    <div class="cr-btnrow"><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("cs", "open", c.id)}>Club page</button>${csBtn(c)}</div></div>`).join("") || `<p class="cr-note">No clubs yet. Start one above.</p>`;
+}
+// the START A CLUB row transforms once you have a club: it becomes your club's row and opens the club page (Olly 4 Dec). No separate MANAGE row.
+function clubStartRowHtml() {
+  if (typeof ME === "undefined" || !ME || !CS.ok) return null;   // demo mode or list not loaded: caller keeps its demo row
+  const mine = CS.list.find(c => c.is_owner);
+  if (mine) return `<button class="cr-card cr-hostlink" data-startclub ${act("cs", "open", mine.id)}><div><p class="cr-card-title">${esc(mine.name)}</p><p class="cr-small">Your club · members, requests and settings from its page.</p></div><span class="cr-chev">›</span></button>`;
+  if (canRunClub()) return `<button class="cr-card cr-hostlink" data-startclub ${act("sub", "startclub")}><div><p class="cr-card-title">START A CLUB</p><p class="cr-small">Set up your club in one form.</p></div><span class="cr-chev">›</span></button>`;
+  return `<div class="cr-card cr-locked" data-startclub data-locked="true"><p class="cr-card-title">START A CLUB</p><p class="cr-small">Locked. Needs a host membership or a club-runner unlock.</p></div>`;
+}
+function clubPageHtml(d) {
+  const tok = String(d.arg || "").indexOf("tok:") === 0 ? d.arg.slice(4) : null;
+  const c = tok ? CS.preview : csClub(d.arg);
+  if (!c) return `${subHead("Back")}<p class="cr-note">${CS.loaded || tok ? "That club is not available." : "Loading…"}</p>`;
+  const body = c.locked || tok ? `<p class="cr-small">Details are hidden until the leader accepts you.</p>` : `<p class="cr-small">${esc(c.description || "")}</p>
+    ${c.location ? `<p class="cr-small">Location: <b>${esc(c.location)}</b></p>` : ""}${c.nights ? `<p class="cr-small">Club nights: <b>${esc(c.nights)}</b></p>` : ""}
+    ${c.rules ? `<div class="cr-card"><p class="cr-card-title">Rules</p><p class="cr-small">${esc(c.rules)}</p></div>` : ""}`;
+  const act1 = c.is_owner ? `<button class="cr-btn" ${act("cs", "manage", c.id)}>MANAGE CLUB</button>`
+    : c.my_status === "active" ? (CS.confirm === "leave:" + c.id ? `<button class="cr-btn" data-variant="done" ${act("cs", "leave", c.id)}>Tap again to leave</button>` : `<button class="cr-btn" data-variant="ghost" ${act("cs", "leave", c.id)}>Leave club</button>`)
+    : c.my_status === "pending" ? `<button class="cr-btn" data-variant="done" ${act("cs", "cancel", c.id)}>Request sent · tap to cancel</button>`
+    : `<button class="cr-btn" ${act("cs", tok ? "jointoken" : "join", tok || c.id)}>${c.visibility === "invite" ? "Request to join" : "Join"}</button>`;
+  return `${subHead("Back to clubs")}<div class="cr-hero">${scene("lot", "cr-hero-img")}<div class="cr-hero-text"><p class="cr-hero-plate">${esc(c.name).toUpperCase()}</p><p class="cr-small">${esc(csStyle(c.style))} · ${c.visibility === "invite" ? "Invite only" : "Public"} · ${c.members} member${c.members === 1 ? "" : "s"}</p></div></div>
+  ${body}${act1}${CS.msg ? `<p class="cr-small" style="color:var(--ice,#45c8ff)">${esc(CS.msg)}</p>` : ""}`;
+}
+const csField = (id, label, val, extra) => `<div class="cr-field"><label>${label}</label><input id="${id}" autocomplete="off" ${extra || ""} value="${esc(val)}"></div>`;
+function manageHtml(d) {
+  const m = CS.manage;
+  if (!m || m.club.id !== d.arg) return `${subHead("Back")}${title("Manage")}<p class="cr-note">Loading…</p>`;
+  const c = m.club, pend = m.requests.length;
+  const tabs = [["members", "Members"], ["requests", "Requests" + (pend ? " (" + pend + ")" : "")], ["events", "Events"], ["edit", "Edit club"]];
+  let h = `${subHead("Back")}${title("Manage")}<p class="cr-small" style="margin-top:-6px">${esc(c.name)}</p>
+  <div class="cr-pills" role="tablist">${tabs.map(([k, l]) => `<button class="cr-pill" role="tab" aria-pressed="${CS.tab === k}" ${act("cs", "mtab", k)}>${l}</button>`).join("")}</div>`;
+  if (CS.tab === "members") {
+    h += m.members.map(x => `<div class="cr-card cr-nrow" data-member="${esc(x.handle)}"><div style="min-width:0;flex:1"><p class="cr-card-title">${esc(x.handle)}</p><p class="cr-small">${x.role === "owner" ? "Leader" : "Member"}</p></div>${x.role === "owner" ? "" : (CS.confirm === "rm:" + x.handle ? `<button class="cr-btn cr-btn-sm" data-variant="done" ${act("cs", "remove", c.id + "~" + x.handle)}>Tap to confirm</button>` : `<button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("cs", "remove", c.id + "~" + x.handle)}>Remove</button>`)}</div>`).join("");
+    if (m.members.length < 2) h += `<p class="cr-note">Just you so far. ${c.visibility === "invite" ? "Share your invite link or wait for requests." : "Anyone can join a public club from the Clubs tab."}</p>`;
+  } else if (CS.tab === "requests") {
+    h += pend ? m.requests.map(r => `<div class="cr-card cr-nrow" data-request="${esc(r.handle)}"><div style="min-width:0;flex:1"><p class="cr-card-title">${esc(r.handle)}</p><p class="cr-small">Wants to join · ${ago2(r.at)}</p></div><button class="cr-btn cr-btn-sm" ${act("cs", "approve", c.id + "~" + r.handle)}>Accept</button><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("cs", "reject", c.id + "~" + r.handle)}>Reject</button></div>`).join("")
+      : `<p class="cr-note">${c.visibility === "invite" ? "No requests waiting. New ones also show up in the bell." : "This club is public, so people join straight away and there are no requests."}</p>`;
+  } else if (CS.tab === "events") {
+    h += `<div class="cr-card" data-coming-soon="1"><p class="cr-card-title">Club events</p><p class="cr-small">Coming soon. Hosting, starting, editing and cancelling events as the club arrives in the next update. Until then, Post a Meet on the Events tab still works.</p></div>`;
+  } else {
+    const f = CS.form || (CS.form = { name: c.name, style: c.style, where: c.location, rules: c.rules, desc: c.description, vis: c.visibility, listing: c.listing || "listed", nights: c.nights });
+    const pills = (key, list) => `<div class="cr-pills">${list.map(([v, l]) => `<button class="cr-pill" aria-pressed="${f[key] === v}" ${act("cs", "fset", key + "~" + v)}>${l}</button>`).join("")}</div>`;
+    h += `<div class="cr-card cr-form" data-editclub>
+      ${csField("ce-name", "Club name", f.name, 'maxlength="60"')}
+      <div class="cr-field"><label>Style of club</label>${pills("style", CLUB_STYLES)}</div>
+      ${csField("ce-where", "Location", f.where)}
+      <div class="cr-field"><label>Club rules</label><textarea id="ce-rules" rows="3">${esc(f.rules)}</textarea></div>
+      <div class="cr-field"><label>Description <span id="ce-count" style="color:#8d998c">${(f.desc || "").length}/150</span></label><textarea id="ce-desc" rows="3" maxlength="150">${esc(f.desc)}</textarea></div>
+      <div class="cr-field"><label>Who can join</label>${pills("vis", [["public", "Public"], ["invite", "Invite only"]])}</div>
+      ${f.vis === "invite" ? `<div class="cr-field"><label>Invite-only clubs</label>${pills("listing", [["listed", "Listed (name shows, details hidden)"], ["hidden", "Hidden (invite link only)"]])}</div>` : ""}
+      <div class="cr-field"><label>Club nights</label>${pills("nights", CLUB_NIGHTS)}</div>
+      ${CS.msg ? `<p class="cr-small" style="color:var(--ice,#45c8ff)">${esc(CS.msg)}</p>` : ""}
+      <button class="cr-btn" ${act("cs", "save", c.id)}>Save changes</button></div>`;
+    if (c.visibility === "invite" && c.invite_token) h += `<div class="cr-card" data-invitelink><p class="cr-card-title">Invite link</p><p class="cr-small" style="word-break:break-all" id="ce-link">${esc(csLink(c.invite_token))}</p>
+      <div class="cr-btnrow"><button class="cr-btn cr-btn-sm" ${act("cs", "copy", c.id)}>Copy link</button><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("cs", "regen", c.id)}>${CS.confirm === "regen:" + c.id ? "Tap to confirm new link" : "New link"}</button></div>
+      <p class="cr-small">A new link stops the old one working.</p></div>`;
+    h += `<div class="cr-card" data-danger><p class="cr-card-title">Delete club</p><p class="cr-small">Removes the club and its member list for good.</p><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("cs", "delete", c.id)} style="color:var(--off)">${CS.confirm === "del:" + c.id ? "Tap again to delete for good" : "Delete club"}</button></div>`;
+  }
+  return h;
+}
+function clubSub(d) {
+  if (d.sub === "rclub") return clubPageHtml(d);
+  if (d.sub === "manage") return manageHtml(d);
+  return null;
+}
+// a club row in the bell: join requests carry Accept / Reject right there
+function clubNoticeHtml(n) {
+  const open = act("cs", "bellopen", n.club_id + "~" + n.type);
+  if (n.type === "join_request") {
+    const done = n.req_status !== "pending";
+    return `<div class="cr-card cr-nrow" data-new="${!n.seen}" data-club-notice="join_request"><div style="min-width:0;flex:1;cursor:pointer" ${open}><p class="cr-card-title">${esc(n.handle || "Someone")}</p><p class="cr-small">Wants to join ${esc(n.club_name)} · ${ago2(n.at)}</p></div>${done
+      ? `<span class="cr-chip">${n.req_status === "active" ? "Accepted" : n.req_status === "rejected" ? "Rejected" : "Gone"}</span>`
+      : `<button class="cr-btn cr-btn-sm" ${act("cs", "approve", n.club_id + "~" + n.handle)}>Accept</button><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act("cs", "reject", n.club_id + "~" + n.handle)}>Reject</button>`}</div>`;
+  }
+  return `<div class="cr-card cr-nrow" data-new="${!n.seen}" data-club-notice="${n.type}" ${open} style="cursor:pointer"><div style="min-width:0;flex:1"><p class="cr-card-title">${esc(n.club_name)}</p><p class="cr-small">${n.type === "approved" ? "You're in. Welcome to the club." : "Your request to join was declined."} · ${ago2(n.at)}</p></div></div>`;
+}
+function clubsProfileHtml() {
+  if (!CS.ok) return "";
+  const mine = CS.list.filter(c => c.my_status === "active" || c.is_owner), n = csPending().length;
+  if (!mine.length && !n) return "";
+  return `<button class="cr-card cr-hostlink" id="clubs-row" ${act("go", "view-clubs")}><div><p class="cr-card-title">My clubs</p><p class="cr-small">${mine.length} club${mine.length === 1 ? "" : "s"}${n ? ` · <b style="color:var(--ice,#45c8ff)">${n} request${n > 1 ? "s" : ""} waiting</b>` : ""}</p></div><span class="cr-chev">›</span></button>`;
+}
+// ---- actions ----
+const csErr = e => /cooldown/.test(e.message) ? "You can ask again in a few days." : /not_available/.test(e.message) ? "That club is not available." : /not_leader/.test(e.message) ? "Only the club leader can do that." : /duplicate|unique/.test(e.message) ? "That club name is taken." : /description_too_long/.test(e.message) ? "Keep the description to 150 characters." : "Something went wrong. Try again.";
+function csRead() { const f = CS.form; if (!f || !document.getElementById("ce-name")) return; f.name = gv("ce-name"); f.where = gv("ce-where"); f.rules = gv("ce-rules"); f.desc = gv("ce-desc").slice(0, 150); }   // gv is the shared input reader from beta.js
+async function csDo(fn, okMsg) {
+  if (CS.busy) return; CS.busy = true; CS.msg = "";
+  try { const r = await fn(); if (okMsg) CS.msg = okMsg; CS.confirm = ""; await csSync(true); return r; }
+  catch (e) { CS.confirm = ""; say(csErr(e)); await csSync(true); }
+  finally { CS.busy = false; }
+}
+function csOpenManage(id, tab) { CS.manageId = id; CS.manage = null; CS.tab = tab || "members"; CS.form = null; CS.confirm = ""; CS.msg = ""; navStack.push(cur); show({ sub: "manage", arg: id, tab: "view-clubs" }); csLoadManage().then(() => { if (cur.sub === "manage") { CS.sig = csSig(); draw(); } }); }
+function clubAct(g, g2) {
+  const [id, x] = String(g2 || "").split("~");
+  switch (g) {
+    case "open": navStack.push(cur); show({ sub: "rclub", arg: id, tab: "view-clubs" }); return;
+    case "manage": csOpenManage(id); return;
+    case "mtab": csRead(); CS.tab = id; CS.confirm = ""; CS.msg = ""; draw(); return;
+    case "join": csDo(async () => { const s = await rpc("request_join_club", { p_club: id }); CS.msg = s === "active" ? "You're in." : "Request sent. The leader has been told."; }); return;
+    case "jointoken": csDo(async () => { const r = await rpc("request_join_club_by_token", { p_token: id }); CS.msg = r.status === "active" ? "You're in." : "Request sent. The leader has been told."; if (r.club_id) { CS.preview = null; cur = { sub: "rclub", arg: r.club_id, tab: "view-clubs" }; } }); return;
+    case "cancel": csDo(() => rpc("cancel_join_request", { p_club: id }), "Request cancelled."); return;
+    case "leave": if (CS.confirm !== "leave:" + id) { CS.confirm = "leave:" + id; draw(); return; } csDo(() => rpc("leave_club", { p_club: id }), "You left the club."); return;
+    case "approve": case "reject": csDo(() => rpc("club_decide", { p_club: id, p_handle: x, p_approve: g === "approve" })); return;
+    case "remove": if (CS.confirm !== "rm:" + x) { CS.confirm = "rm:" + x; draw(); return; } csDo(() => rpc("club_remove_member", { p_club: id, p_handle: x })); return;
+    case "fset": { csRead(); CS.form[id] = x; CS.msg = ""; draw(); return; }
+    case "save": csRead(); { const f = CS.form; if (!f.name.trim() || f.name.trim().length < 2) { CS.msg = "Give the club a name."; draw(); return; }
+      csDo(() => rpc("update_club", { p_club: id, p_name: f.name.trim(), p_style: f.style, p_location: f.where.trim(), p_rules: f.rules || "", p_description: (f.desc || "").slice(0, 150), p_visibility: f.vis, p_nights: f.nights, p_listing: f.vis === "invite" ? f.listing : "listed" }).then(() => { CS.form = null; }), "Saved."); } return;
+    case "regen": if (CS.confirm !== "regen:" + id) { CS.confirm = "regen:" + id; draw(); return; } csDo(() => rpc("club_regen_link", { p_club: id }), "New invite link made. The old one no longer works."); return;
+    case "copy": { const t = CS.manage && CS.manage.club.invite_token; if (t && navigator.clipboard) navigator.clipboard.writeText(csLink(t)).then(() => say("Link copied"), () => say("Select the link and copy it")); else say("Select the link and copy it"); return; }
+    case "delete": if (CS.confirm !== "del:" + id) { CS.confirm = "del:" + id; draw(); return; } csDo(async () => { await rpc("delete_club", { p_club: id }); CS.manage = null; CS.manageId = null; navStack = []; cur = { v: "view-clubs" }; }); return;
+    case "bellopen": { const c = csClub(id); if (x === "join_request" && c && c.is_owner) csOpenManage(id, "requests"); else { navStack.push(cur); show({ sub: "rclub", arg: id, tab: "view-clubs" }); } return; }
+  }
+}
+// invite link: ?club=TOKEN opens the club's join screen (masked, like a listed club)
+async function csHandleLink() {
+  const t = QS0.get("club"); if (!t || csHandleLink.done) return; csHandleLink.done = true;
+  try { CS.preview = await rpc("club_by_token", { p_token: t }); navStack = []; show({ sub: "rclub", arg: "tok:" + t, tab: "view-clubs" }); }
+  catch (e) { say("That invite link is not valid any more."); }
+}
+
+// ---- mock clubs (only with ?mock=1): one store every mock view reads, mirroring the server shapes. "me" is olly. ----
+const MOCK_CLUBS = {
+  seq: 100, notices: [], seen: {},
+  clubs: [
+    { id: "club-knt", name: "KNT", style: "cruises", location: "Brisbane", rules: "No egos. No circling the same block.", description: "Thursday night cruises out of the city.", visibility: "public", nights: "weekly", listing: "listed", invite_token: null, owner: "olly" },
+    { id: "club-bayside", name: "Bayside Barra Boys", style: "open_garage", location: "Bayside", rules: "", description: "Open garage, all welcome.", visibility: "public", nights: "monthly", listing: "listed", invite_token: null, owner: "kai_gtr" },
+    { id: "club-midnight", name: "Midnight Society", style: "meets", location: "Undisclosed", rules: "Invite only.", description: "Hidden until you are in.", visibility: "invite", nights: "weekly", listing: "listed", invite_token: "toklisted123", owner: "mia_s13" },
+    { id: "club-ghost", name: "Ghost Division", style: "cruises", location: "Undisclosed", rules: "", description: "You never saw us.", visibility: "invite", nights: "whenever", listing: "hidden", invite_token: "tokhidden456", owner: "kai_gtr" }],
+  members: [   // [club_id, handle, role, status]
+    ["club-knt", "olly", "owner", "active"],
+    ["club-knt", "jess_barra", "member", "active"],
+    ["club-knt", "kai_gtr", "member", "pending"],
+    ["club-bayside", "kai_gtr", "owner", "active"],
+    ["club-midnight", "mia_s13", "owner", "active"]]
+};
+if (QS0.get("noclub") === "1") { MOCK_CLUBS.clubs[0].owner = "jess_barra"; MOCK_CLUBS.members = MOCK_CLUBS.members.filter(m => !(m[0] === "club-knt" && m[1] === "olly")); }   // test mode: me owns no club
+// club items in the mock bell feed, derived live so the badge, bell and requests tab can never disagree (note 33)
+function mockClubNotices(me) {
+  const MC = MOCK_CLUBS, out = [];
+  MC.clubs.filter(c => c.owner === me).forEach(c => MC.members.filter(m => m[0] === c.id && m[1] !== me).forEach(m =>
+    out.push({ kind: "club", type: "join_request", club_id: c.id, club_name: c.name, handle: m[1], at: new Date(Date.now() - 3600000).toISOString(), seen: MC.seen["jr:" + c.id + ":" + m[1]] === true || m[3] !== "pending", req_status: m[3] })));   // a decided request reads as seen, like club_decide does server-side
+  MC.notices.filter(n => n.user === me).forEach(n => { const c = MC.clubs.find(x => x.id === n.club_id); if (c) out.push({ kind: "club", type: n.kind, club_id: c.id, club_name: c.name, handle: null, at: n.at, seen: n.seen, req_status: null }); });
+  return out;
+}
+function mockClubs(path, body) {
+  if (path.indexOf("rpc/") !== 0) return null;
+  const n = path.slice(4), me = "olly", ok = v => Promise.resolve(v), no = m => Promise.reject(new Error(m));
+  const MC = MOCK_CLUBS, mine = c => c.owner === me, myRow = cid => MC.members.find(m => m[0] === cid && m[1] === me);
+  const active = cid => MC.members.filter(m => m[0] === cid && m[3] === "active").length;
+  const card = c => { const r = myRow(c.id), member = r && r[3] === "active", locked = c.visibility === "invite" && !member;
+    return { id: c.id, name: c.name, style: c.style, visibility: c.visibility, members: active(c.id), my_status: r ? r[3] : "none", is_owner: mine(c), listing: c.listing, locked,
+      location: locked ? "" : c.location, description: locked ? "" : c.description, rules: locked ? "" : c.rules, nights: locked ? "" : c.nights }; };
+  if (n === "list_clubs") return ok(MC.clubs.filter(c => c.visibility === "public" || mine(c) || myRow(c.id) || (c.visibility === "invite" && c.listing === "listed")).map(card));
+  if (n === "club_by_token") { const c = MC.clubs.find(x => x.invite_token === body.p_token && x.visibility === "invite"); if (!c) return no("not_available");
+    const r = myRow(c.id); return ok({ id: c.id, name: c.name, style: c.style, visibility: c.visibility, members: active(c.id), my_status: r ? r[3] : "none", is_owner: mine(c) }); }
+  if (n === "request_join_club" || n === "request_join_club_by_token") {
+    const viaLink = n === "request_join_club_by_token";
+    const c = viaLink ? MC.clubs.find(x => x.invite_token === body.p_token && x.visibility === "invite") : MC.clubs.find(x => x.id === body.p_club);
+    if (!c) return no("not_available");
+    if (c.visibility === "invite" && c.listing === "hidden" && !viaLink) return no("not_available");
+    let r = myRow(c.id); if (r && r[3] !== "rejected") return ok(viaLink ? { club_id: c.id, status: r[3] } : r[3]);
+    if (r) MC.members = MC.members.filter(m => m !== r);
+    const st = c.visibility === "public" ? "active" : "pending";
+    MC.members.push([c.id, me, "member", st]);
+    return ok(viaLink ? { club_id: c.id, status: st } : st); }
+  if (n === "cancel_join_request") { const r = myRow(body.p_club); if (r && r[3] === "pending") MC.members = MC.members.filter(m => m !== r); return ok(null); }
+  if (n === "leave_club") { const r = myRow(body.p_club); if (r) MC.members = MC.members.filter(m => m !== r); return ok(null); }
+  if (n === "club_decide") { const c = MC.clubs.find(x => x.id === body.p_club); if (!c || !mine(c)) return no("not_leader");
+    const r = MC.members.find(m => m[0] === c.id && m[1] === body.p_handle && m[3] === "pending"); if (!r) return ok(null);
+    r[3] = body.p_approve ? "active" : "rejected";
+    MC.notices.push({ user: body.p_handle, kind: body.p_approve ? "approved" : "rejected", club_id: c.id, at: new Date().toISOString(), seen: false });
+    return ok(null); }
+  if (n === "club_remove_member") { const c = MC.clubs.find(x => x.id === body.p_club); if (!c || !mine(c)) return no("not_leader");
+    MC.members = MC.members.filter(m => !(m[0] === c.id && m[1] === body.p_handle && m[2] !== "owner")); return ok(null); }
+  if (n === "club_manage") { const c = MC.clubs.find(x => x.id === body.p_club); if (!c) return no("not_available"); if (!mine(c)) return no("not_leader");
+    return ok({ club: { id: c.id, name: c.name, style: c.style, location: c.location, rules: c.rules, description: c.description, visibility: c.visibility, nights: c.nights, listing: c.listing, invite_token: c.visibility === "invite" ? c.invite_token : undefined },
+      members: MC.members.filter(m => m[0] === c.id && m[3] === "active").map(m => ({ handle: m[1], role: m[2], since: "2026-12-01T00:00:00Z" })),
+      requests: MC.members.filter(m => m[0] === c.id && m[3] === "pending").map(m => ({ handle: m[1], at: new Date(Date.now() - 3600000).toISOString() })) }); }
+  if (n === "create_club") { const id = "club-" + (++MC.seq);
+    MC.clubs.push({ id, name: String(body.p_name || "").trim(), style: body.p_style, location: body.p_location || "", rules: body.p_rules || "", description: body.p_description || "", visibility: body.p_visibility, nights: body.p_nights, listing: body.p_listing || "listed", invite_token: body.p_visibility === "invite" ? "tok" + MC.seq : null, owner: me });
+    MC.members.push([id, me, "owner", "active"]); return ok(id); }
+  if (n === "update_club") { const c = MC.clubs.find(x => x.id === body.p_club); if (!c || !mine(c)) return no("not_leader");
+    const wasInvite = c.visibility === "invite";
+    Object.assign(c, { name: String(body.p_name || "").trim(), style: body.p_style, location: body.p_location || "", rules: body.p_rules || "", description: body.p_description || "", visibility: body.p_visibility, nights: body.p_nights, listing: body.p_listing || "listed" });
+    if (wasInvite && c.visibility === "public") MC.members.filter(m => m[0] === c.id && m[3] === "pending").forEach(m => { m[3] = "active"; MC.notices.push({ user: m[1], kind: "approved", club_id: c.id, at: new Date().toISOString(), seen: false }); });
+    if (c.visibility === "invite" && !c.invite_token) c.invite_token = "tok" + (++MC.seq);
+    return ok(null); }
+  if (n === "delete_club") { const c = MC.clubs.find(x => x.id === body.p_club); if (!c || !mine(c)) return no("not_leader");
+    MC.clubs = MC.clubs.filter(x => x !== c); MC.members = MC.members.filter(m => m[0] !== body.p_club); return ok(null); }
+  if (n === "club_regen_link") { const c = MC.clubs.find(x => x.id === body.p_club); if (!c || !mine(c)) return no("not_leader"); c.invite_token = "tok" + (++MC.seq); return ok(null); }
+  return null;
+}
 
 
 // ================= DEMO PORT: screens, state, flows =================
@@ -2766,8 +3009,8 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.12.4';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
-const S = { acct:{host:true, runner:false, plan:'middle'}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
+const BETA_VERSION = '0.9.13.0';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const S = { acct:{host:true, runner:false, plan:'middle'}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', listing:'listed', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:{}, following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
   if (S.legend) return {n:5,name:'Legend',pct:100,line:n0(S.xp)+' XP · top 1% this month (demo)',next:''};
@@ -2908,6 +3151,14 @@ document.addEventListener('click', e => {
   if (b) show({ sub: 'event', arg: b.dataset.evview, tab: 'view-events' });
 });
 function vClubs() {
+  const real = typeof clubsRealHtml === 'function' ? clubsRealHtml() : null;
+  if (real != null) {   // signed in: the server list is the only truth (note 33). The START A CLUB row transforms into your club's row (Olly 4 Dec), no separate MANAGE row.
+    const host = canRunClub()
+      ? `<button class="cr-card cr-hostlink" ${act('sub','host')}><div><p class="cr-card-title">Host an event</p><p class="cr-small">Club dashboard: post meets, text your members.</p></div><span class="cr-chev">›</span></button>`
+      : '';
+    return `${title('Clubs')}` + (clubStartRowHtml() || '') + real + host + `
+  <p class="cr-note">Public clubs take you straight in. Invite-only clubs ask the leader first; some only open through an invite link.</p>`;
+  }
   return `${title('Clubs')}` + Object.entries(CLUBS).map(([id, c]) => {
     const on = !!S.following[id];
     return `<div class="cr-card"><div class="cr-row-between"><button class="cr-link" ${act('sub','club',id)} style="font-size:15px;color:#fff;text-transform:uppercase">${c.name}</button><span class="cr-chip">Host: ${c.host}</span></div>
@@ -2952,8 +3203,8 @@ const ACH_GROUPS = [
   { key: 'convoys', label: 'Convoys', unit: 'convoys joined', levels: [['First convoy', 1], ['Regular', 10], ['Road captain', 25], ['Convoy legend', 50]] }
 ];
 const BADGES = [['Explorer', 'Discover 50 locations', '42 / 50 discovered'], ['Night Shift', 'Attend 10 evening meets', '7 / 10 evening meets'], ['Crew Leader', 'Host 10 cruises', '3 / 10 cruises hosted'], ['Photogenic', 'Visit 20 photo spots', '15 / 20 photo spots']];
-// Things added to the map near the user (spots and whatever comes later). ONE list: the Mini Map, the Events map and the discovery map
-// must all read their map content from the same underlying data. Empty until that data exists, so the Home tile honestly shows 0.
+// Discovery-map content (note 29: each map keeps its own job): photo ops and scenic drives near the user. The Mini Map is live
+// driving/users/cruises and the Events map is meets and events; neither reads this list. Empty until real data exists, so the Home tile honestly shows 0.
 const NEARBY_DISC = [];
 const DISC = { ok: false, tried: 0, d: null, car: null, geoMsg: '' };   // road discovery state (filled by prog.js from my_discovery)
 function achStats() {
@@ -2988,6 +3239,7 @@ function vProfile() {
   <button class="cr-card cr-hostlink" data-license-row ${act('license', typeof ME !== 'undefined' && ME ? ME.handle : 'olly')}><div><p class="cr-card-title">Cruising License</p><p class="cr-small">How everyone else sees you</p></div><span class="cr-chev">›</span></button>
   <button class="cr-card cr-hostlink" ${act('sub','rewards')}><div><p class="cr-card-title">Tiers and rewards</p><p class="cr-small">${l.name} · see what each tier unlocks</p></div><span class="cr-chev">›</span></button>
   ${typeof friendsLinkHtml === 'function' ? friendsLinkHtml() : ''}
+  ${typeof clubsProfileHtml === 'function' ? clubsProfileHtml() : ''}
   ${typeof boardsLinkHtml === 'function' ? boardsLinkHtml() : ''}
   <button class="cr-card cr-hostlink" ${act('sub','settings')}><div><p class="cr-card-title">Settings</p><p class="cr-small">About · Map Data &amp; Licences</p></div><span class="cr-chev">›</span></button>
   <button class="cr-card cr-hostlink" ${act('sub','plans')}><div><p class="cr-card-title">Host account</p><p class="cr-small">${S.acct.host ? 'Crew X · $10/month, includes 200 texts (placeholder)' : 'No host plan yet · see plans (demo prices)'}</p></div><span class="cr-chev">›</span></button>
@@ -3060,6 +3312,7 @@ function vSub(d) {
     <div class="cr-field"><label>Club rules</label><textarea id="cl-rules" rows="3">${esc(f.rules)}</textarea></div>
     <div class="cr-field"><label>Description <span id="cl-count" style="color:#8d998c">${(f.desc || '').length}/150</span></label><textarea id="cl-desc" rows="3" maxlength="150">${esc(f.desc)}</textarea></div>
     <div class="cr-field"><label>Who can join</label>${pills('vis', [['public','Public'],['invite','Invite only']])}</div>
+    ${f.vis === 'invite' ? `<div class="cr-field"><label>Invite-only club</label>${pills('listing', [['listed','Listed · name shows, details hidden'],['hidden','Hidden · invite link only']])}</div>` : ''}
     <div class="cr-field"><label>Club nights</label>${pills('nights', CLUB_NIGHTS)}</div>
     ${S.clubErr ? `<p class="cr-small" style="color:var(--off)">${esc(S.clubErr)}</p>` : ''}
     <button class="cr-btn" ${act('clubsubmit')}>Create club</button></div>`;
@@ -3071,7 +3324,7 @@ function vSub(d) {
     const f = S.hostForm;
     return `${subHead('Back')}${title('Clubs')}   <!-- note 22: this dashboard is the club dashboard -->
     <div class="cr-card"><div class="cr-row-between"><p class="cr-card-title">${S.acct.host ? c.name + ' host plan' : 'No host plan'}</p><span style="display:flex;gap:6px;align-items:center"><span class="cr-chip">${S.acct.host ? 'Active (demo)' : 'None'}</span><button class="cr-gold-pill" data-upgrade ${act('sub','plans')}>UPGRADE</button></span></div>${S.acct.host ? '<p class="cr-small"><b>$10/month</b> subscription, includes 200 texts (placeholder price)</p>' : '<p class="cr-small">A host plan is one way to unlock running a club.</p>'}<p class="cr-small">Anyone joins meets free; hosting needs this plan or a club-runner unlock.</p></div>
-    ${canRunClub() ? `<button class="cr-card cr-hostlink" data-startclub ${act('sub','startclub')}><div><p class="cr-card-title">START A CLUB</p><p class="cr-small">${S.clubMade ? 'Created: ' + S.clubMade : 'Set up your club in one form.'}</p></div><span class="cr-chev">›</span></button>` : `<div class="cr-card cr-locked" data-startclub data-locked="true"><p class="cr-card-title">START A CLUB</p><p class="cr-small">Locked. Needs a host membership or a club-runner unlock.</p></div>`}
+    ${(typeof clubStartRowHtml === 'function' && clubStartRowHtml()) || (canRunClub() ? `<button class="cr-card cr-hostlink" data-startclub ${act('sub','startclub')}><div><p class="cr-card-title">START A CLUB</p><p class="cr-small">${S.clubMade ? 'Created: ' + S.clubMade : 'Set up your club in one form.'}</p></div><span class="cr-chev">›</span></button>` : `<div class="cr-card cr-locked" data-startclub data-locked="true"><p class="cr-card-title">START A CLUB</p><p class="cr-small">Locked. Needs a host membership or a club-runner unlock.</p></div>`)}
     <div class="cr-stats"><div class="cr-stat"><b>${c.followers}</b><span>Followers</span></div><div class="cr-stat"><b>${c.alertsOn}</b><span>Alerts on</span></div><div class="cr-stat"><b>${124 + S.posted * c.alertsOn}</b><span>Texts / mo</span></div></div>
     <h2 class="cr-h2">Post a meet</h2>
     ${!canRunClub() ? `<div class="cr-card cr-locked" data-postmeet-locked data-locked="true"><p class="cr-card-title">Post a Meet is locked</p><p class="cr-small">Unlocks as soon as your account can run a club.</p></div>` : S.host === 'form' ? `<div class="cr-card cr-form"><div class="cr-field"><label>Meet name</label><input id="hn" value="${f.name}"></div><div class="cr-field"><label>Date and time</label><input id="hw" value="${f.when}"></div><div class="cr-field"><label>Place</label><input id="hp" list="places" autocomplete="off" value="${f.where}"><datalist id="places">${PLACE_NAMES.map(n => `<option value="${n.replace(/"/g,'')}">`).join('')}</datalist><p class="cr-small">Queensland suburb and car-spot names from OpenStreetMap. Exact street addresses and the map pin picker come with the full version.</p></div><div class="cr-btnrow" style="margin:0"><button class="cr-pill" data-more-bubble aria-pressed="${S.hostMore}" ${act('hostmore')}>${S.hostMore ? 'Less' : 'More'} details</button><button class="cr-pill" data-mappreview aria-pressed="${S.hostMap && hostMapAllowed()}" ${act('hostmap')}>${hostMapAllowed() ? 'Preview on event map' : 'Preview on event map · locked'}</button></div>
@@ -3746,7 +3999,7 @@ document.addEventListener('click', ev => {
       if (!canRunClub()) { S.clubErr = 'This account cannot run a club yet.'; break; }
       if (!f.name.trim() || f.name.trim().length < 2) { S.clubErr = 'Give the club a name.'; break; }
       if (!f.where.trim()) { S.clubErr = 'Add a location.'; break; }
-      const done = () => { S.clubMade = f.name.trim(); S.clubForm = {style:'meets', vis:'public', nights:'weekly', name:'', where:'', rules:'', desc:''}; go_back(); };
+      const done = () => { S.clubMade = f.name.trim(); S.clubForm = {style:'meets', vis:'public', listing:'listed', nights:'weekly', name:'', where:'', rules:'', desc:''}; if (typeof csSync === 'function') csSync(true); go_back(); };
       const fail = m => { S.clubErr = m; draw(); };
       if (typeof clubSubmitHook === 'function') { clubSubmitHook(f).then(done, e => fail(e && e.message || 'Could not create the club')); return; }
       done(); return; }
@@ -3758,6 +4011,7 @@ document.addEventListener('click', ev => {
     case 'ucclose': if (typeof ucCloseAll === 'function') ucCloseAll(); return;
     case 'ucfriend': if (typeof ucFriend === 'function') ucFriend(); return;
     case 'socact': if (typeof socAct === 'function' && ['add','unfollow','unfriend','remove'].includes(g)) socAct(g, g2); return;
+    case 'cs': if (typeof clubAct === 'function') clubAct(g, g2); return;
     case 'soctab': SOC.tab = g; break;
     case 'pvopen': if (typeof pvOpen === 'function') pvOpen(g, +g2); return;
     case 'pvclose': pvClose(); return;
