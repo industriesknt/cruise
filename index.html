@@ -515,6 +515,7 @@ body { overflow:hidden; }
 #zone-setup { position:fixed; inset:0; z-index:1100; background:#07090d; display:flex; flex-direction:column; font-family:Inter,Arial,sans-serif; color:#eaf2f8;
   --lime:#45c8ff; --lime-rgb:69,200,255; --lime-deep:#1b7fc0; --line:rgba(69,200,255,.38); --ink:#eaf2f8; --inkhi:#fff; --card:#0b1016; --muted:#8d998c; --hair:#1a222a; --inbg:#05080b; --card2:#0f1519; --onlime:#07090b; }   /* overlays sit outside .cr-app, so they carry the same theme vars (same pattern as #pview) */
 html[data-theme="light"] #zone-setup { --lime:#0a86c8; --lime-rgb:10,134,200; --lime-deep:#07679c; --line:rgba(10,134,200,.34); --ink:#1b2733; --inkhi:#0b1420; --card:#ffffff; --card2:#f6f9fc; --muted:#5a6775; --hair:#d6dee6; --inbg:#eef3f7; --onlime:#fff; background:#f2f6fa; }
+#zone-setup, #zone-setup * { box-sizing:border-box; }
 #zone-setup[hidden] { display:none; }
 #zs-map { flex:1; min-height:0; }
 #zs-card { flex:none; padding:12px 14px calc(env(safe-area-inset-bottom, 0px) + 12px); background:var(--card); border-top:1px solid var(--line); display:flex; flex-direction:column; gap:8px; max-height:55%; overflow-y:auto; }
@@ -1715,8 +1716,8 @@ const WHEEL_ITEM = 24;
 // ---- ONE car card, used by the Profile garage and the Mini Map card: cover, plate tag, name, year. `main` is what tapping the card does; `side` is the slot on the right. ----
 function carCardHtml(c, i, o) {
   const cv = o.cover !== undefined ? o.cover : coverOf(c.id), scs = ["night", "garage", "lot"];
-  return `<div class="cr-evrow cr-cc ${o.cls || ""}" data-car-id="${c.id}">
-    <button class="cr-cc-main" ${o.main} aria-label="${o.aria}">${cv ? coverImgHtml(cv, "cr-evrow-img") : scene(scs[i % 3], "cr-evrow-img")}<span class="cr-evrow-body">${o.kicker ? `<span class="cr-cc-kick">${o.kicker}</span>` : `<span class="cr-evlabel">${c.plate || "No plate"}</span>`}<span class="cr-evname">${c.make} ${c.model}</span><span class="cr-small">${o.kicker ? [c.plate, c.year].filter(Boolean).join(" \u00b7 ") : (c.year || "")}</span></span></button>${o.side || ""}</div>`;
+  return `<div class="cr-evrow cr-cc ${o.cls || ""}" data-car-id="${esc(c.id)}">
+    <button class="cr-cc-main" ${o.main} aria-label="${esc(o.aria)}">${cv ? coverImgHtml(cv, "cr-evrow-img") : scene(scs[i % 3], "cr-evrow-img")}<span class="cr-evrow-body">${o.kicker ? `<span class="cr-cc-kick">${o.kicker}</span>` : `<span class="cr-evlabel">${esc(c.plate || "No plate")}</span>`}<span class="cr-evname">${esc(c.make)} ${esc(c.model)}</span><span class="cr-small">${esc(o.kicker ? [c.plate, c.year].filter(Boolean).join(" \u00b7 ") : (c.year || ""))}</span></span></button>${o.side || ""}</div>`;
 }
 function wheelHtml() {
   const widest = MODES.reduce((a, m) => m.short.length > a.length ? m.short : a, "");
@@ -2012,13 +2013,13 @@ function betaSub(d) {
   if (!c) return subHead("Back") + '<p class="cr-note">That car is not in your garage any more.</p>';
   const ph = PHOTOS[c.id] || [], cv = coverOf(c.id), name = c.make + " " + c.model;
   if (d.sub === "photos") {
-    return `${subHead("Back")}${title(name)}<p class="cr-small">${ph.length} of ${PH_CAR_MAX} photos · the cover is the first card on your car page.</p>
+    return `${subHead("Back")}${title(esc(name))}<p class="cr-small">${ph.length} of ${PH_CAR_MAX} photos · the cover is the first card on your car page.</p>
     ${ph.length < PH_CAR_MAX ? `<label class="cr-upload">+ Add photos<input id="photoin" type="file" accept="image/*" multiple data-car="${c.id}"></label>` : ""}
     <div class="cr-pgrid">${ph.map((p, i) => `<button class="cr-pthumb" data-act="pvopen" data-arg="${c.id}|${i}" aria-label="Open photo ${i + 1}"><img loading="lazy" decoding="async" alt="" src="${photoUrl(p, "thumb")}" onload="this.classList.add('ld')">${p.is_cover ? '<span class="cr-cover-tag">COVER</span>' : ""}</button>`).join("")}</div>
     ${ph.length ? "" : '<p class="cr-note">No photos yet. Add some shots of your build.</p>'}`;
   }
-  const row = (a, b) => b ? `<tr><td>${a}</td><td>${b}</td></tr>` : "";
-  return `${subHead("Back")}<div class="cr-hero cr-hero-tap" ${act("sub", "photos", c.id)} role="button" aria-label="Open photos">${cv ? coverImgHtml(cv, "cr-hero-img") : scene("night", "cr-hero-img")}<div class="cr-hero-text"><p class="cr-hero-plate">${c.plate || "NO PLATE"}</p><p class="cr-hero-model">${name}</p><p class="cr-small">${ph.length ? ph.length + " photo" + (ph.length === 1 ? "" : "s") + " · tap to open" : "Tap to add photos"}</p></div></div>
+  const row = (a, b) => b ? `<tr><td>${a}</td><td>${esc(b)}</td></tr>` : "";
+  return `${subHead("Back")}<div class="cr-hero cr-hero-tap" ${act("sub", "photos", c.id)} role="button" aria-label="Open photos">${cv ? coverImgHtml(cv, "cr-hero-img") : scene("night", "cr-hero-img")}<div class="cr-hero-text"><p class="cr-hero-plate">${esc(c.plate || "NO PLATE")}</p><p class="cr-hero-model">${esc(name)}</p><p class="cr-small">${ph.length ? ph.length + " photo" + (ph.length === 1 ? "" : "s") + " · tap to open" : "Tap to add photos"}</p></div></div>
   <div class="cr-card"><table class="cr-specs"><tbody>${row("Year", c.year)}${row("Plate", c.plate)}${row("Owner", ME ? ME.handle : "you")}</tbody></table></div>
   ${buildCard(String(c.id), true)}<p class="cr-note">Build sheet text stays on this device for now (demo). Photos are saved to your account and visible to other testers.</p>`;
 }
@@ -2462,8 +2463,10 @@ function vZones() {
 }
 
 // ---- setup editor: a dedicated blank map, circle slider or dot-drop area ----
+let zsSaving = false;
 let zsMap = null, zsMode = 'circle', zsCenter = null, zsRadius = 500, zsDots = [], zsEdit = null, zsWired = false;
 function zoneSetupOpen(edit) {
+  if (zsSaving) return;
   zsEdit = edit || null;
   zsMode = edit && edit.kind === 'polygon' ? 'polygon' : 'circle';
   zsCenter = edit && edit.kind === 'circle' ? [edit.center_lat, edit.center_lon] : null;
@@ -2484,6 +2487,7 @@ function zoneSetupOpen(edit) {
       const c = zsCenter ? [zsCenter[1], zsCenter[0]] : (lastPos ? [lastPos.lon, lastPos.lat] : (typeof map !== 'undefined' && map && map.getCenter ? (() => { const mc = map.getCenter(); return [mc.lng, mc.lat]; })() : [153.03, -27.47]));   // centre where the owner is actually looking
       zsMap = new maplibregl.Map({ container: 'zs-map', style: STYLE_LIGHT, center: c, zoom: 14, pitch: 0, attributionControl: { compact: true } });
       zsMap.on('click', e => {
+        if (zsSaving || document.getElementById('zone-setup').hidden) return;
         if (zsMode === 'circle') { zsCenter = [e.lngLat.lat, e.lngLat.lng]; }
         else if (zsDots.length < 20) { zsDots.push([e.lngLat.lat, e.lngLat.lng]); }
         zsPaintDraft();
@@ -2530,6 +2534,7 @@ function zsPaintDraft() {
   }
 }
 async function zoneSave() {
+  if (zsSaving) return;
   const name = document.getElementById('zs-name').value.trim();
   let body;
   if (zsMode === 'circle') {
@@ -2539,9 +2544,21 @@ async function zoneSave() {
     if (zsDots.length < 3) { say('Drop at least 3 dots.'); return; }
     body = { p_id: zsEdit ? zsEdit.id : null, p_name: name, p_kind: 'polygon', p_points: zsDots };
   }
-  try { await rpc("zone_save", body); say('Zone saved. You are hidden inside it.'); }
-  catch (e) { say(e.message); return; }
-  zoneSetupClose(); await zonesLoad(); draw();
+  const controls = Array.from(document.querySelectorAll('#zone-setup button, #zone-setup input'));
+  const enabled = controls.filter(el => !el.disabled);
+  zsSaving = true;
+  enabled.forEach(el => { el.disabled = true; });
+  try {
+    await rpc("zone_save", body);
+    zoneSetupClose();
+    await zonesLoad();
+    draw();
+    say('Zone saved.');
+  } catch (e) { say(e.message); }
+  finally {
+    zsSaving = false;
+    enabled.forEach(el => { el.disabled = false; });
+  }
 }
 let ZONE_DEL_ARM = null;
 async function zoneDel(id) {
@@ -4280,7 +4297,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.44.0';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.44.1';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { acct:{host:true, runner:false, plan:'middle'}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', listing:'listed', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:(()=>{try{return JSON.parse(localStorage.getItem('cruise-joined')||'{}')||{}}catch(e){return {}}})(), following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
