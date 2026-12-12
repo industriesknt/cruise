@@ -900,6 +900,8 @@ html[lang=zh] body{font-family:-apple-system,'PingFang SC','Hiragino Sans GB','M
   #view-home .cr-stat { padding:3px 4px; }
   #view-home .cr-challenge-sk { min-height:78px; }
 }
+
+.cr-evtabstrip{flex-wrap:wrap}[data-theme=light] .cr-tiername{color:var(--inkhi)}.cr-evlegend .cr-pin{background:var(--ev-pin);color:#07090b}.cr-evlegend .cr-pin::after{border-top-color:var(--ev-pin)}.cr-venue-events{max-height:35vh;overflow:auto;display:grid;gap:4px}.cr-venue-events .cr-mini{width:100%;text-align:left;min-height:42px}.cr-venue-events [aria-current=true]{border-color:#45c8ff}.cr-evlegend[hidden]{display:none}.cr-evlegend-row[aria-pressed=false]{opacity:.65}
 </style>
 </head>
 <body>
@@ -1147,7 +1149,7 @@ map.on("styledata", setupCameras);
 // v0.9.42.0 (Olly 9 Dec): spots moved off the Mini Map onto the events map (Events > Map), always on there; the Mini Map is routing-only.
 // Our own data only: curated seeds + user submissions approved in Admin (photo_spots table, RPC-only like bumps).
 const SPOT_CATS = ["lookout", "carpark", "tunnel", "mural", "industrial", "waterfront", "other"];
-let SPOT_FEATS = [], SPOT_BY_ID = {}, spotKey = "", spotFetchT = 0;
+let SPOT_FEATS = [], SPOT_BY_ID = {}, spotKey = "", spotFetchT = 0, spotSeq = 0;
 let SPOT_FORM_CAT = "lookout";
 function spotIcon() {
   const SZ = 64, c = document.createElement("canvas"); c.width = c.height = SZ * 2; const g = c.getContext("2d"); g.scale(2, 2);
@@ -1159,24 +1161,28 @@ function spotIcon() {
 }
 function spotDraw() {   // v0.9.42.0: spots live on the events map now
   const m = evmap;
-  if (!m || !m.getStyle() || !m.getLayer("place_suburb")) return;
+  if (!m || m._cruSpotDrawing || !m.getStyle() || !m.getLayer("place_suburb")) return;
+  m._cruSpotDrawing=true;
   try {
     if (!m.getSource("cru-spots")) m.addSource("cru-spots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     if (!m.getLayer("cru-spot-pins")) {   // source-exists does not mean layer-exists across a style reload: re-add either one independently
       if (!m.hasImage("cru-spot")) m.addImage("cru-spot", spotIcon(), { pixelRatio: 2 });
       m.addLayer({ id: "cru-spot-pins", type: "symbol", source: "cru-spots", layout: { "icon-image": "cru-spot", "icon-size": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 14, 0.75], "icon-allow-overlap": true, "icon-pitch-alignment": "viewport" } });
     }
-    m.getSource("cru-spots").setData({ type: "FeatureCollection", features: SPOT_FEATS });
-  } catch (e) { if (m.getSource("cru-spots")) { if (m.getLayer("cru-spot-pins")) m.removeLayer("cru-spot-pins"); m.removeSource("cru-spots"); } }   // style not ready: undo, retry on next style event
+    const visibility = S.evTypes['Photo spots'] ? 'visible' : 'none';
+    if (m.getLayoutProperty('cru-spot-pins','visibility') !== visibility) m.setLayoutProperty('cru-spot-pins','visibility',visibility);
+    const source=m.getSource('cru-spots'); if(source._cruLast !== SPOT_FEATS){ source._cruLast=SPOT_FEATS; source.setData({type:'FeatureCollection',features:SPOT_FEATS}); }
+  } catch (e) { if (m.getSource("cru-spots")) { if (m.getLayer("cru-spot-pins")) m.removeLayer("cru-spot-pins"); m.removeSource("cru-spots"); } } finally { m._cruSpotDrawing=false; }   // style not ready: undo, retry on next style event
 }
 async function spotFetch(now) {
   clearTimeout(spotFetchT);
   const run = async () => {
-    if (!evmap) return;   // the events map owns the fetch now
+    const m=evmap; if (!m || !S.evTypes['Photo spots']) return; const seq=++spotSeq;
     const b = evmap.getBounds(), q = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => +v.toFixed(3)), key = q.join(",");
     if (key === spotKey && !now) return;
     try {
       const r = await rpc("spots_in_bbox", { p_west: q[0], p_south: q[1], p_east: q[2], p_north: q[3] });
+      if(m!==evmap || seq!==spotSeq || !S.evTypes['Photo spots']) return;
       spotKey = key; SPOT_BY_ID = {};
       SPOT_FEATS = (r || []).map(x => { SPOT_BY_ID["s" + x.id] = x; return { type: "Feature", geometry: { type: "Point", coordinates: [x.lon, x.lat] }, properties: { k: "s" + x.id } }; });
       spotDraw();
@@ -1211,7 +1217,7 @@ function paintSpotCard() {
 async function evLongPress(x, y) {   // long-press the events map to pin a spot (same reverse-geocode as the Mini Map)
   if (!evmap) return;
   const r = evmap.getContainer().getBoundingClientRect(), px = [x - r.left, y - r.top], ll = evmap.unproject(px);
-  if (evmap.getLayer('cru-spot-pins')) {   // pressing an existing spot opens it - never stack a draft pin on a saved one
+  if (S.evTypes['Photo spots'] && evmap.getLayer('cru-spot-pins')) {   // pressing an existing spot opens it - never stack a draft pin on a saved one
     const hits = evmap.queryRenderedFeatures(px, { layers: ['cru-spot-pins'] });
     if (hits && hits.length) { spotCardClear(); spotPinClick({ features: hits }); return; }
   }
@@ -1231,9 +1237,10 @@ async function evLongPress(x, y) {   // long-press the events map to pin a spot 
   } catch (e) {}
 }
 function spotPinClick(e) {
+  if (!evmap || !S.evTypes['Photo spots']) return; evmap._photoPopup?.remove();
   const f = e.features && e.features[0], x = f && SPOT_BY_ID[f.properties.k]; if (!x) return;
   spotCardClear();
-  new maplibregl.Popup({ closeButton: true, maxWidth: "250px", offset: 14, className: "cr-upop" })
+  evmap._photoPopup = new maplibregl.Popup({ closeButton: true, maxWidth: "250px", offset: 14, className: "cr-upop" })
     .setLngLat([x.lon, x.lat])
     .setHTML(`<div class="cr-spotpop"><p class="cr-card-title">${esc(x.name)}</p><p class="cr-small"><span class="cr-chip">${esc(x.category)}</span></p>${x.address ? `<p class="cr-small cr-spot-addr">${esc(x.address)}</p>` : ""}${x.notes ? `<p class="cr-small">${esc(x.notes)}</p>` : ""}${x.added_by_name ? `<p class="cr-small"><span>Added by</span> ${esc(x.added_by_name)}</p>` : ""}<div class="cr-spotph" data-spotph="${x.id}"></div><div class="cr-btnrow" style="margin-top:8px;gap:6px"><button class="cr-btn cr-btn-sm" data-spotgo="${x.id}">Cruise here</button><label class="cr-btn cr-btn-sm" data-variant="ghost" style="margin:0">Add a photo<input type="file" accept="image/*" data-spotphoto="${x.id}" hidden></label></div></div>`)
     .addTo(evmap);
@@ -2967,13 +2974,7 @@ vEvents = function () {
   const t = S.evtab;
   const shown = evActive().filter(e => !FEATURED_IDS.includes(e.id) && e.id !== "home" && e.kind === t);
   let h = `${title("Events")}${evTabsHtml(t)}`;
-  if (t === "Map") {
-    const kindIcon = { Meets: "ppl", Drives: "mtn" };
-    return h + `<div class="cr-evmap-wrap"><div id="evmap" class="cr-evmap"></div>`
-      + `<button class="cr-evfilter ${S.evfilterOpen ? "on" : ""}" ${act("evfilter")}>${ic("pin")} Filter</button>`
-      + (S.evfilterOpen ? `<div class="cr-evlegend">${["Meets", "Drives"].map(k => `<button class="cr-evlegend-row ${S.evTypes[k] ? "" : "off"}" ${act("evtype", k)}><span class="cr-pin cr-pin-sm cr-pin-${k.toLowerCase()}">${ic(kindIcon[k])}</span>${k}<span class="cr-evlegend-state">${S.evTypes[k] ? "On" : "Off"}</span></button>`).join("")}</div>` : "")
-      + `</div>`;
-  }
+  if (t === "Map") return h + evMapHtml();
   if (t === "Meets") h += featuredCarousel();
   if (t === "Challenges") return h + challengeCard(false);
   if (t === "Meets" || t === "Drives") h += shown.map(e => `<div class="cr-evrow${tc(e)}" ${act("sub", "event", e.id)}>${evArt(e, "cr-evrow-img")}<div class="cr-evrow-body"><span class="cr-evlabel">${ic(e.icon)} ${e.label}</span><p class="cr-evname">${e.name}</p><p class="cr-small">${e.date}</p><div class="cr-row-between"><p class="cr-small">${e.going + (S.joined[e.id] ? 1 : 0)} attending</p>${joinBtn(e, true)}</div></div></div>`).join("");
@@ -4265,25 +4266,52 @@ const evAtVenue = rows => {
   }
   return venues;
 };
-function evVenueLayer(m) {
-  const rows = evAtVenue(evActive());
-  const data = {type:'FeatureCollection', features:Array.from(rows, ([key, events]) => ({type:'Feature',properties:{key,count:events.length,kind:events[0].kind},geometry:{type:'Point',coordinates:[events[0].lon,events[0].lat]}}))};
-  m.addSource('cru-event-venues',{type:'geojson',data,cluster:true,clusterRadius:48,clusterMaxZoom:14});
-  m.addLayer({id:'cru-event-clusters',type:'circle',source:'cru-event-venues',filter:['has','point_count'],paint:{'circle-radius':19,'circle-color':'#45c8ff','circle-stroke-color':'#0b1016','circle-stroke-width':2}});
-  m.addLayer({id:'cru-event-venues',type:'circle',source:'cru-event-venues',filter:['!',['has','point_count']],paint:{'circle-radius':['case',['>', ['get','count'],1],15,10],'circle-color':['match',['get','kind'],'Drives','#ffd54a','#45c8ff'],'circle-stroke-color':'#0b1016','circle-stroke-width':2}});
-  const glyph = m.getStyle().glyphs;
-  if (glyph) m.addLayer({id:'cru-event-counts',type:'symbol',source:'cru-event-venues',filter:['any',['has','point_count'],['>', ['coalesce',['get','count'],0],1]],layout:{'text-field':['to-string',['coalesce',['get','point_count'],['get','count']]],'text-font':['Noto Sans Regular'],'text-size':12,'text-allow-overlap':true},paint:{'text-color':'#07090b'}});
-  let popup;
-  m.on('click','cru-event-clusters', async e=>{
-    const f=e.features?.[0]; if(!f) return;
-    try { const zoom=await m.getSource('cru-event-venues').getClusterExpansionZoom(f.properties.cluster_id); if(m===evmap) m.easeTo({center:f.geometry.coordinates,zoom}); } catch (_) {}
-  });
-  m.on('click','cru-event-venues', e=>{
-    const f=e.features?.[0]; if(!f) return;
-    const all=(rows.get(f.properties.key)||[]).filter(x=>evDiscoverable(x)); if(!all.length) return;
-    popup?.remove();
-    popup=new maplibregl.Popup({maxWidth:'280px',offset:12}).setLngLat(f.geometry.coordinates).setHTML(`<div class="cr-venue-events"><p class="cr-card-title">${esc(all[0].place)}</p>${all.map(x=>`<button class="cr-mini" type="button" data-evview="${esc(x.id)}"><b>${esc(x.name)}</b><span>${esc(x.date)}</span>${x.club?`<span>${esc(x.club)}</span>`:''}</button>`).join('')}</div>`).addTo(m);
-  });
+const EVENT_MAP_TYPES = {Meets:['ppl','#45c8ff'],Drives:['mtn','#ffd54a'],Challenges:['trophy','#a855f7'],'Photo spots':['pin','#45c8ff'],Mixed:['ppl','#45c8ff']};
+function evMapHtml(){
+  return `<div class="cr-evmap-wrap"><div id="evmap" class="cr-evmap"></div><button class="cr-evfilter ${S.evfilterOpen?'on':''}" aria-expanded="${S.evfilterOpen}" aria-controls="ev-filter-list" ${act('evfilter')}>${ic('pin')} Filter</button><div class="cr-evlegend" id="ev-filter-list" ${S.evfilterOpen?'':'hidden'}>${Object.entries(EVENT_MAP_TYPES).filter(([k])=>k!=='Mixed').map(([k,[i,c]])=>`<button class="cr-evlegend-row" aria-pressed="${S.evTypes[k]}" ${act('evtype',k)}><span class="cr-pin cr-pin-sm" style="--ev-pin:${c}">${ic(i)}</span>${k}<span class="cr-evlegend-state">${S.evTypes[k]?'On':'Off'}</span></button>`).join('')}</div></div>`;
+}
+function evControlsSync(){
+  const b=document.querySelector('.cr-evfilter'), l=document.getElementById('ev-filter-list'); if(!b||!l)return;
+  b.classList.toggle('on',S.evfilterOpen); b.setAttribute('aria-expanded',S.evfilterOpen); l.hidden=!S.evfilterOpen;
+  l.querySelectorAll('[data-act=evtype]').forEach(x=>{const on=S.evTypes[x.dataset.arg]; x.setAttribute('aria-pressed',on); x.querySelector('.cr-evlegend-state').textContent=on?'On':'Off';});
+}
+function evPinImage(kind,color){
+  const c=document.createElement('canvas'); c.width=72;c.height=88; const g=c.getContext('2d');g.scale(2,2);
+  const body=new Path2D('M18 42C15 36 2 26 2 18a16 16 0 1 1 32 0c0 8-13 18-16 24Z');
+  g.lineWidth=1.5;g.strokeStyle='#07090b';g.fillStyle=color;g.fill(body);g.stroke(body);
+  g.translate(8,7);g.scale(.83,.83);g.strokeStyle='#07090b';g.lineCap='round';g.lineJoin='round';g.lineWidth=2;
+  if(kind==='Meets'){g.beginPath();g.arc(9,9,2.8,0,Math.PI*2);g.stroke();g.stroke(new Path2D('M4 19c.4-3 2.4-4.5 5-4.5s4.6 1.5 5 4.5M16 6.5a2.6 2.6 0 0 1 0 5M17.5 14.7c1.7.5 2.6 1.9 3 4.3'));}
+  else if(kind==='Drives')g.stroke(new Path2D('M3 19 9.5 7l4 7 2.5-4L21 19H3Z'));
+  else if(kind==='Challenges')g.stroke(new Path2D('M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4zM7 6H4a3 3 0 0 0 3 5M17 6h3a3 3 0 0 1-3 5'));
+  else g.stroke(new Path2D('M4 6h16M4 12h16M4 18h16'));
+  return g.getImageData(0,0,c.width,c.height);
+}
+function evVenueData(m){
+  const rows=m._eventVenues=evAtVenue(evActive());
+  return {type:'FeatureCollection',features:Array.from(rows,([key,events])=>({type:'Feature',properties:{key,count:events.length,kind:events.every(e=>e.kind===events[0].kind)?events[0].kind:'Mixed'},geometry:{type:'Point',coordinates:[events[0].lon,events[0].lat]}}))};
+}
+function evVenueRefresh(m){if(m._venuePopup?.isOpen() && cur.eventFocus && !evDiscoverable(evById(cur.eventFocus)))m._venuePopup.remove();m.getSource('cru-event-venues')?.setData(evVenueData(m));}
+function evOpenVenue(m,key,focusId){
+  const all=(m._eventVenues.get(key)||[]).filter(e=>evDiscoverable(e)); if(!all.length)return;
+  m._venuePopup?.remove(); if(focusId)m.setFilter('cru-event-focus',['all',['!',['has','point_count']],['==',['get','key'],key]]);
+  const p=m._venuePopup=new maplibregl.Popup({maxWidth:'280px',offset:[0,-38],focusAfterOpen:!focusId}).setLngLat([all[0].lon,all[0].lat]).setHTML(`<div class="cr-venue-events"><p class="cr-card-title">${esc(all[0].place)}</p>${all.map(e=>`<button class="cr-mini" type="button" ${e.id===focusId?'aria-current="true"':''} data-evview="${esc(e.id)}"><b>${esc(e.name)}</b><span>${esc(e.date)}</span>${e.club?`<span>${esc(e.club)}</span>`:''}</button>`).join('')}</div>`).addTo(m);
+  p.on('close',()=>{ if(m!==evmap)return; if(m.getLayer('cru-event-focus'))m.setFilter('cru-event-focus',['==',['get','key'],'']); if(cur.eventFocus===focusId)delete cur.eventFocus; });
+}
+function evVenueLayer(m){
+  if(m.getSource('cru-event-venues')) return [];
+  const data=evVenueData(m), source='cru-event-venues', free=['!',['has','point_count']];
+  m.addSource(source,{type:'geojson',data,cluster:true,clusterRadius:48,clusterMaxZoom:14});
+  for(const [k,[,c]] of Object.entries(EVENT_MAP_TYPES).filter(([k])=>k!=='Photo spots'))m.addImage('cru-pin-'+k,evPinImage(k,c),{pixelRatio:2});
+  m.addLayer({id:'cru-event-clusters',type:'circle',source,filter:['has','point_count'],paint:{'circle-radius':19,'circle-color':'#45c8ff','circle-stroke-color':'#0b1016','circle-stroke-width':2}});
+  m.addLayer({id:'cru-event-focus',type:'circle',source,filter:['==',['get','key'],''],paint:{'circle-radius':13,'circle-color':'#f4fbff','circle-stroke-color':'#45c8ff','circle-stroke-width':4}});
+  m.addLayer({id:source,type:'symbol',source,filter:free,layout:{'icon-image':['concat','cru-pin-',['get','kind']],'icon-anchor':'bottom','icon-allow-overlap':true,'icon-ignore-placement':true,'icon-size':.85}});
+  if(m.getStyle().glyphs){
+    const label={'text-font':['Noto Sans Regular'],'text-size':12,'text-allow-overlap':true,'text-ignore-placement':true};
+    m.addLayer({id:'cru-event-cluster-numbers',type:'symbol',source,filter:['has','point_count'],layout:{...label,'text-field':['to-string',['get','point_count']]},paint:{'text-color':'#07090b'}});
+    m.addLayer({id:'cru-event-venue-numbers',type:'symbol',source,filter:['all',free,['>', ['coalesce',['get','count'],0],1]],layout:{...label,'text-field':['to-string',['get','count']],'text-offset':[.95,-2.45]},paint:{'text-color':'#07090b','text-halo-color':'#ffffff','text-halo-width':2}});
+  }
+  m.on('click','cru-event-clusters',async e=>{const f=e.features?.[0];if(!f)return;try{const zoom=await m.getSource(source).getClusterExpansionZoom(f.properties.cluster_id);if(m===evmap){m._venuePopup?.remove();m.easeTo({center:f.geometry.coordinates,zoom});}}catch(_){}});
+  m.on('click',source,e=>{const f=e.features?.[0];if(f)evOpenVenue(m,f.properties.key);});
   return data.features.map(f=>f.geometry.coordinates);
 }
 
@@ -4300,15 +4328,15 @@ const EV = [
  ['e4','Meets','Car meet','Sunday Social @ The Grind House','Sun 6 Dec, 8:00 am to 12:00 pm',60,'garage','ppl',"2/1 Bryant's Rd, Loganholme",'The Grind House','26 min · 27 km','Standing weekly meet. Free, all vehicles welcome.',250,-27.6587,153.1710],
  ['e5','Meets','Cars and coffee','Superformance Cars and Coffee','Sun 6 Dec, 7:00 am to 9:00 am',70,'garage','ppl','539 Redland Bay Rd, Capalaba','Superformance','22 min · 17 km','Free morning meet with food and raffles.',250,-27.5216,153.1903],
  ['e6','Meets','Night meet','Night Shift Northside Xmas','Fri 11 Dec, 7:00 pm',150,'night','ppl','Caboolture Showgrounds','Night Shift','38 min · 44 km','Christmas night meet. DJ, low-car limbo, $10 at the door, no skids.',250,-27.0673,152.9474],
- ['e7','Meets','Cars and coffee',"Jimboomba Cars 'n Coffee",'Sun 13 Dec, 7:30 am',50,'garage','ppl','Jimboomba Sports Park',"Jimboomba Cars 'n Coffee",'41 min · 48 km','Morning meet at the sports park.',250,-27.8319,153.0228],
+ ["e7", "Meets", "Cars and coffee", "Jimboomba Cars 'n Coffee", "Sun 13 Dec, 7:00 am", 0, "garage", "ppl", "Jimboomba Park, South St, Jimboomba QLD 4280", "Jimboomba Heritage Vehicle Club", "", "Free morning meet. Check the organiser for the exact area within Jimboomba Park.", 250, -27.83789295, 153.0285135],
  ['e8','Meets','Cars and coffee','All Classic Cars & Coffee','Sun 13 Dec, 7:00 am to 10:00 am',65,'garage','ppl','Lakeside, Victoria Point','All Classic','33 min · 30 km','Classics and coffee by the water.',250,-27.5856,153.2789],
  ['e9','Drives','Charity run','Christmas Toy Run','Sun 13 Dec, 7:00 am',90,'sunset','mtn',"Joe's Diner, Eagle Farm","Joe's Diner",'14 min · 9.2 km','Charity toy run. Bring a gift, cruise for a good cause.',300,-27.4293,153.0948],
  ['e10','Meets','Rooftop meet',"Cressida's Under The Bridge #5",'Sun 13 Dec, 6:00 pm',110,'night','ppl','McWhirter Car Park rooftop, Fortitude Valley',"Cressida's",'8 min · 2.6 km','Rooftop meet in the Valley, fifth time running.',250,-27.4574,153.0347],
- ['e11','Meets','Cars and coffee','TT Diner Coffee and Cars','Sat 19 Dec, 8:00 am to 10:00 am',55,'garage','ppl','Archerfield','TT Diner','17 min · 13 km','Coffee and cars at the diner.',250,-27.5695,153.0087],
- ['e12','Meets','Car meet','Rocks Cafe Christmas Special','Sat 19 Dec, 8:00 am to 11:00 am',75,'garage','ppl','Griffin','Rocks Cafe','30 min · 29 km','Christmas special car meet at Rocks Cafe.',250,-27.2772,153.0413],
+ ["e11", "Meets", "Cars and coffee", "TT Diner Coffee and Cars", "Sat 19 Dec, 8:00 am to 10:00 am", 0, "garage", "ppl", "TT Diner, 569 Boundary Rd, Archerfield QLD 4108", "TT Diner", "", "Meet in the diner car park next to TradeTools.", 250, -27.5679336, 153.0195592],
+ ["e12", "Meets", "Car meet", "Rocks Cafe Car Meet Christmas Special", "Sat 19 Dec, 8:00 am to 11:00 am", 0, "garage", "ppl", "Rocks Cafe, 1000 Dohles Rocks Rd, Griffin QLD 4503", "Northside Streeterz", "", "Christmas meet at Rocks Cafe Griffin.", 250, -27.2772652, 153.0412615],
  ['home','Meets','On tomorrow','Midweek Meetup','Tomorrow, 6:00 pm to 10:00 pm',12,'sunset','ppl','Nudgee Beach (demo)','Apex Social','18 min · 11 km','Casual weeknight meet by the water. Demo meet so the Upcoming filter has something to show.',150,-27.3538,153.0958]
 ].map(evMk);
-const EV_SCHED = { e1:[6,30,null], e2:[8,0,10,0], e3:[9,0,null], e4:[8,0,12,0], e5:[7,0,9,0], e6:[19,0,null], e7:[7,30,null], e8:[7,0,10,0], e9:[7,0,null], e10:[18,0,null], e11:[8,0,10,0], e12:[8,0,11,0] };
+const EV_SCHED = { e1:[6,30,null], e2:[8,0,10,0], e3:[9,0,null], e4:[8,0,12,0], e5:[7,0,9,0], e6:[19,0,null], e7:[7,0,null], e8:[7,0,10,0], e9:[7,0,null], e10:[18,0,null], e11:[8,0,10,0], e12:[8,0,11,0] };
 const EV_DAY = { e1:5, e2:5, e3:5, e4:6, e5:6, e6:11, e7:13, e8:13, e9:13, e10:13, e11:19, e12:19 };
 for (const e of EV) { const d = EV_DAY[e.id], t = EV_SCHED[e.id]; if (d && t) { e.startMs = Date.UTC(2026, 11, d, t[0] - 10, t[1]); e.endMs = t[2] == null ? e.startMs + EVENT_DEFAULT_MS : Date.UTC(2026, 11, d, t[2] - 10, t[3]); e.endEstimated = t[2] == null; } }
 const evById = id => EV.find(e => e.id === id);
@@ -4415,8 +4443,8 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.45.0';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
-const S = { acct:{host:true, runner:false, plan:'middle'}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', listing:'listed', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:(()=>{try{return JSON.parse(localStorage.getItem('cruise-joined')||'{}')||{}}catch(e){return {}}})(), following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
+const BETA_VERSION = '0.9.46.0';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const S = { acct:{host:true, runner:false, plan:'middle'}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', listing:'listed', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:(()=>{try{return JSON.parse(localStorage.getItem('cruise-joined')||'{}')||{}}catch(e){return {}}})(), following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Map', evfilterOpen:false, evTypes:{Meets:true, Drives:true, Challenges:true, 'Photo spots':true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
   if (S.legend) return {n:5,name:'Legend',pct:100,line:n0(S.xp)+' XP · top 1% this month (demo)',next:''};
@@ -4522,19 +4550,13 @@ function vHome() {
 }
 // the Events tab row: one definition (the HOST pill follows account state, note 19); beta/prog.js's vEvents uses it too
 function evTabsHtml(t) {
-  return `<div class="cr-subtabs" role="tablist">${['Meets','Drives','Challenges','Map'].map(x => `<button role="tab" aria-selected="${t === x}" class="cr-subtab" ${act('evtab', x)}>${x}</button>`).join('')}${S.acct.host ? `<button class="cr-subtab cr-subtab-host" data-host-pill ${act('sub','host')}>Host</button>` : ''}</div>`;
+  return `<div class="cr-subtabs cr-evtabstrip" role="tablist">${['Map','Meets','Drives','Challenges'].map(x => `<button role="tab" aria-selected="${t === x}" class="cr-subtab" ${act('evtab', x)}>${x}</button>`).join('')}${S.acct.host ? `<button class="cr-subtab cr-subtab-host" data-host-pill ${act('sub','host')}>Host</button>` : ''}</div>`;
 }
 function vEvents() {
   const t = S.evtab, f = evById('e1');
   const shown = evActive().filter(e => !FEATURED_IDS.includes(e.id) && e.id !== 'home' && e.kind === t);   // featured ones live in the carousel, not the list
   let h = `${title('Events')}${evTabsHtml(t)}`;
-  if (t === 'Map') {   // Olly 12:52: Map hides everything; 1:02: legend only under a clickable filter
-    const kindIcon = { Meets: 'ppl', Drives: 'mtn' };
-    return h + `<div class="cr-evmap-wrap"><div id="evmap" class="cr-evmap"></div>`
-      + `<button class="cr-evfilter ${S.evfilterOpen ? 'on' : ''}" ${act('evfilter')}>${ic('pin')} Filter</button>`
-      + (S.evfilterOpen ? `<div class="cr-evlegend">${['Meets', 'Drives'].map(k => `<button class="cr-evlegend-row ${S.evTypes[k] ? '' : 'off'}" ${act('evtype', k)}><span class="cr-pin cr-pin-sm cr-pin-${k.toLowerCase()}">${ic(kindIcon[k])}</span>${k}<span class="cr-evlegend-state">${S.evTypes[k] ? 'On' : 'Off'}</span></button>`).join('')}</div>` : '')
-      + `</div>`;
-  }
+  if (t === 'Map') return h + evMapHtml();
   if (t === 'Meets') h += featuredCarousel();   // Olly 1:20: same featured list as Home
   if (t === 'Challenges') h += challengeCard(false);
   if (t === 'Challenges') h += [['Meet the Community','Attend 3 car meets','+500 XP',2,3],['Better Together','Join 2 convoys','+400 XP',1,2],['Picture Perfect','Visit 3 photo spots','+300 XP',3,3]].map(c => `<div class="cr-card"><div class="cr-row-between"><p class="cr-card-title">${c[0]}</p><span class="cr-reward cr-xptext">${c[2]}</span></div><p class="cr-small">${c[1]}</p>${xpBar(c[3] / c[4] * 100, true)}<p class="cr-small" style="text-align:right">${c[3]} / ${c[4]}</p></div>`).join('');
@@ -4543,18 +4565,21 @@ function vEvents() {
 }
 // ---- events map (Events > Map sub-tab): real map with a pin per event ----
 let evmap = null;
-function evmapTeardown() { if (evmap) { evmap.remove(); evmap = null; } }
+function evmapTeardown() { if (evmap) { const map=evmap; evmap=null; map.remove(); } }
 function evmapInit() {
   const el = document.getElementById('evmap');
   if (!el) return;
   evmap = new maplibregl.Map({ container: el, style: STYLE_LIGHT, center: [153.03, -27.55], zoom: 9, pitch: 0, attributionControl: { compact: true } });
+  evmap._cruView=cur;
   if (typeof zonesPaintOn === 'function') zonesPaintOn(evmap);   // v0.9.43.0: owner's zones shadow on the events map too
   evmap.on('styledata', () => applyTheme(evmap));
   evmap.on('load', () => {
     if (evmap.getLayer('poi_transit')) evmap.setFilter('poi_transit', ['match', ['get', 'class'], ['airport', 'rail'], true, false]);   // hide bus stops here too
     for (const id of ['poi_r1', 'poi_r7', 'poi_r20']) if (evmap.getLayer(id)) evmap.setFilter(id, ['all', evmap.getFilter(id) || true, ['!=', ['get', 'class'], 'bus']]);
     const pts = evVenueLayer(evmap);   // one pin per venue, clustered when zoomed out; tap opens that venue's event list
-    if (pts.length) {   // fitBounds takes two corners, not a point list
+    const focus = cur.eventFocus && evById(cur.eventFocus);
+    if (focus && evDiscoverable(focus)) { evmap.jumpTo({center:[focus.lon,focus.lat],zoom:16}); evOpenVenue(evmap, `${focus.lat},${focus.lon}`,focus.id); }
+    else if (pts.length) {   // fitBounds takes two corners, not a point list
       const lons = pts.map(p => p[0]), lats = pts.map(p => p[1]);
       evmap.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 55, duration: 0 });
     }
@@ -4585,7 +4610,7 @@ document.addEventListener('click', e => {
   const g = e.target.closest && e.target.closest('[data-evgo]');
   if (g) { const ev2 = evById(g.dataset.evgo); if (ev2 && ev2.lat != null) routeTo(ev2); return; }   // Get there: Mini Map with the destination set
   const b = e.target.closest && e.target.closest('[data-evview]');
-  if (b) show({ sub: 'event', arg: b.dataset.evview, tab: 'view-events' });
+  if (b) { navStack.push(cur); show({ sub: 'event', arg: b.dataset.evview, tab: 'view-events' }); }
 });
 function vClubs() {
   const real = typeof clubsRealHtml === 'function' ? clubsRealHtml() : null;
@@ -4719,11 +4744,11 @@ function vSub(d) {
   if (d.sub === 'zones') return vZones();   // v0.9.43.0
   if (typeof betaSub === 'function') { const bx = betaSub(d); if (bx != null) return bx; }   // real garage car + photo pages
   if (d.sub === 'event') {
-    const e = evById(a), cid = clubIdByName(e.club);
+    const e = evById(a); if (!e) return subHead('Back') + '<p class="cr-note">Event no longer available.</p>'; const cid = clubIdByName(e.club);
     return `${subHead('Back')}<div class="cr-hero">${e.cover ? `<img class="cr-hero-img" src="${COVER}" alt="">` : evArt(e,'cr-hero-img')}<div class="cr-hero-text"><span class="cr-tag${tc(e)}">${e.label}</span><p class="cr-hero-plate" style="font-size:19px">${e.name}</p><p class="cr-small">${ic('cal')} ${e.date}</p><p class="cr-small">${ic('pin')} ${e.place}</p></div></div>
     <div class="cr-card"><p class="cr-small" style="color:var(--ink)">${e.blurb}</p><div class="cr-avatars">${['KD','JR','MT','DP','SK'].map(i => `<span>${i}</span>`).join('')}<em class="cr-going${tc(e)}">+${evCount(e)} going</em></div><p class="cr-small">Hosted by ${cid ? `<button class="cr-link" ${act('sub','club',cid)}>${e.club}</button>` : e.club} · <span style="color:var(--gold)">+${e.xp} XP for joining</span></p></div>
     ${joinBtn(e)}
-    <div class="cr-btnrow"><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act('routemap',e.id)}>Route in Mini Map</button><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act('waze',e.id)}>Waze</button><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act('cal',e.id)}>${S.cal[e.id] ? 'In calendar' : 'Add to calendar'}</button></div>`;
+    <div class="cr-btnrow">${evDiscoverable(e) && Number.isFinite(e.lat) && Number.isFinite(e.lon) ? `<button class="cr-btn cr-btn-sm" data-variant="ghost" ${act('evfocus',e.id)}>View on Map</button>` : ''}<button class="cr-btn cr-btn-sm" data-variant="ghost" ${act('routemap',e.id)}>Route in Mini Map</button><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act('waze',e.id)}>Waze</button><button class="cr-btn cr-btn-sm" data-variant="ghost" ${act('cal',e.id)}>${S.cal[e.id] ? 'In calendar' : 'Add to calendar'}</button></div>`;
   }
   if (d.sub === 'club') {
     const c = CLUBS[a], on = !!S.following[a], al = !!S.alerts[a];
@@ -5430,10 +5455,11 @@ function draw() {
   document.querySelectorAll('.cr-tab').forEach(b => b.classList.toggle('active', b.dataset.view === tabView));
   document.querySelectorAll('.cr-screen').forEach(v => v.classList.toggle('active', v.id === (cur.sub ? 'view-sub' : cur.v)));
   if (typeof discmapTeardown === 'function') discmapTeardown();   // rebuilding innerHTML would orphan the WebGL context
-  if (cur.sub) { $('#view-sub').innerHTML = vSub(cur); if (cur.sub === 'achievements' && typeof discmapInit === 'function') discmapInit(); }
+  if (cur.sub) { if(evmap) evmapTeardown(); $('#view-sub').innerHTML = vSub(cur); if (cur.sub === 'achievements' && typeof discmapInit === 'function') discmapInit(); }
   else if (VIEWS[cur.v]) {
     const vel = $(`#${cur.v}`), vh = VIEWS[cur.v](), vk = vh.replace(/sc-[a-z]+\d+/g, 'sc');   // scene ids are random: ignore them when comparing
-    if ((cur.v === 'view-home' || (cur.v === 'view-events' && S.evtab !== 'Map')) && vel.dataset.hk === vk && vel.childElementCount) {
+    if (cur.v==='view-events' && S.evtab==='Map' && evmap?._cruView===cur) { evVenueRefresh(evmap); }
+    else if ((cur.v === 'view-home' || (cur.v === 'view-events' && S.evtab !== 'Map')) && vel.dataset.hk === vk && vel.childElementCount) {
       /* v0.9.25.3: nothing on this screen changed, so leave it alone: the carousel, the gold lights and the photos keep running instead of restarting on every background draw */
     } else {
       if (evmap) evmapTeardown();            // innerHTML rebuild would orphan the WebGL context
@@ -5464,7 +5490,7 @@ function mapWake() {
   cv.addEventListener('webglcontextrestored', () => { try { map.resize(); map.triggerRepaint(); } catch (e) {} });
 } catch (e) {} })();
 function show(d, keepScroll) { cur = d; draw(); if (!keepScroll) { window.scrollTo(0, 0); const m = document.querySelector('.cr-main'); if (m) m.scrollTop = 0; } }   // v0.9.26.13: the screens scroll inside .cr-main, which window.scrollTo never reset
-function go(v) { navStack = []; show({v}); }
+function go(v) { navStack = []; if(v==='view-events') S.evtab='Map'; show({v}); }
 
 
 // ---- scan camera (rear camera viewfinder; recognition stays demo) ----
@@ -5501,8 +5527,12 @@ document.addEventListener('click', ev => {
     case 'join': { const e = evById(g); S.joined[g] = true; try { localStorage.setItem('cruise-joined', JSON.stringify(S.joined)); } catch (er) {} earnFor('join_event', 'ev:' + g, e.xp, 'joined ' + e.name); ev.stopPropagation(); break; }
     case 'leave': { delete S.joined[g]; try { localStorage.setItem('cruise-joined', JSON.stringify(S.joined)); } catch (er) {} ev.stopPropagation(); break; }
     case 'evtab': S.evtab = g; if (cur.v !== 'view-events') { cur = {v:'view-events'}; } break;
-    case 'evfilter': S.evfilterOpen = !S.evfilterOpen; break;
-    case 'evtype': S.evTypes[g] = !S.evTypes[g]; break;
+    case 'evfilter': S.evfilterOpen = !S.evfilterOpen; evControlsSync(); return;
+    case 'evtype': if (!Object.hasOwn(S.evTypes,g)) return; S.evTypes[g] = !S.evTypes[g]; evControlsSync();
+      if (g === 'Photo spots') { spotDraw(); if (S.evTypes[g]) spotFetch(true); else evmap?._photoPopup?.remove(); }
+      else if (evmap) { evmap._venuePopup?.remove(); evVenueRefresh(evmap); }
+      return;
+    case 'evfocus': { const e=evById(g); if (!evDiscoverable(e)||!Number.isFinite(e.lat)||!Number.isFinite(e.lon)) return; if(!S.evTypes[e.kind]) S.evTypes[e.kind]=true; S.evtab='Map'; S.evfilterOpen=false; navStack.push(cur); show({v:'view-events',eventFocus:e.id}); return; }
     case 'pinf': S.pinf = g; break;
     case 'checkin': { say('Checking location...'); S.challenge++; const n = S.challenge; setTimeout(() => { say('Spot checked in (demo) · ' + Math.min(5, n) + '/5'); draw(); }, 900); break; }
     case 'claim': S.claimed = true; earnFor('weekly_challenge', 'wk:' + weekKey(), 750, 'weekly challenge done'); break;
@@ -5920,7 +5950,10 @@ if (map.isStyleLoaded()) applyTheme(map);
     + '.cr-lap .cr-b{border:1.2px solid rgba(var(--crgb),.22);box-sizing:border-box}'
     + '.cr-lap .cr-r,.cr-lap .cr-h{background:var(--crgrad);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;padding:3px}'
     + '.cr-lap .cr-h{padding:8px;filter:blur(3.5px);opacity:.5}'
-    + '#view-home :is(.cr-tiercard,.cr-challenge) .cr-lap .cr-r{background:rgba(var(--crgb),.95)!important}#view-home :is(.cr-tiercard,.cr-challenge) .cr-lap .cr-h{background:rgba(var(--crgb),.8)!important;opacity:.7}#view-home :is(.cr-tiercard,.cr-challenge) .cr-lap .cr-b{border-color:rgba(var(--crgb),.5)}';
+    + '#view-home :is(.cr-tiercard,.cr-challenge) .cr-lap .cr-r{background:rgba(var(--crgb),.95)!important}#view-home :is(.cr-tiercard,.cr-challenge) .cr-lap .cr-h{background:rgba(var(--crgb),.8)!important;opacity:.7}#view-home :is(.cr-tiercard,.cr-challenge) .cr-lap .cr-b{border-color:rgba(var(--crgb),.5)}'
+    // v0.9.45.1 (Olly 12 Dec, screenshot): the card's own static border sat under the glow ring in a different shade,
+    // reading as two borders. Once the lap exists, the ring + same-colour under-border carry the edge, so the card's own border goes transparent.
+    + '.cr-feature-gold:has(>.cr-lap),.cr-tiercard:has(>.cr-lap),.cr-challenge[data-special]:has(>.cr-lap){border-color:transparent}.cr-lap .cr-h{display:none}.cr-lap{filter:drop-shadow(0 0 4px rgba(var(--crgb),.45))}.cr-lap .cr-b{border:0}';
   document.head.appendChild(st);
   const live = new Set(), cardOf = new WeakMap();
   let U = 0;
