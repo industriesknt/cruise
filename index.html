@@ -1895,9 +1895,44 @@ async function deleteAccount() {
 // The client shrinks every photo to <=1280px JPEG (~200 KB) before upload, so the free tier lasts.
 const PHOTOS = {};            // car id -> [{id, car_id, path, is_cover, created_at, url?}] (mine)
 const PH_CAR_MAX = 10, PH_USER_MAX = 60, PH_SIDE = 1280;
-const photoUrl = (p, kind) => (kind === "thumb" && (p.thumb_url || p.thumb_path))
-  ? (p.thumb_url || (SUPABASE_URL + "/storage/v1/object/public/garage-photos/" + p.thumb_path))
-  : (p.url || (SUPABASE_URL + "/storage/v1/object/public/garage-photos/" + p.path));
+// v0.9.44.2: garage photos are private files with NO shareable link. Each image is fetched through the
+// authenticated storage endpoint with the viewer's own session token - storage policy photo_owner_visible
+// re-checks entitlement on every fetch. Logged out, or not entitled: the fetch is refused, and the result
+// only ever lives as a device-local blob URL that dies with the page.
+const PH_BLOB = {};   // path -> {url, at, pending}
+const PH_EMPTY = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+const photoUrl = (p, kind) => {
+  const direct = kind === "thumb" ? p.thumb_url : p.url;
+  if (direct) return direct;   // this-session upload or the mock backend (blob/data URL)
+  const path = kind === "thumb" && p.thumb_path ? p.thumb_path : p.path;
+  if (!path || MOCK) return "";
+  const hit = PH_BLOB[path];
+  if (hit && hit.url) return hit.url;
+  photoFetch(path);
+  return PH_EMPTY;   // transparent pixel until the fetch lands (photoRefresh redraws); never the page URL
+};
+async function photoFetch(path) {
+  const c = PH_BLOB[path] || (PH_BLOB[path] = { url: "", at: 0, pending: false });
+  if (c.url || c.pending) return;   // already loaded, or one in flight
+  if (Date.now() - c.at < 30000) return;   // a recent refusal retries after 30s
+  c.pending = true;
+  try {
+    const tok = await freshToken();
+    const r = await fetch(SUPABASE_URL + "/storage/v1/object/garage-photos/" + path, { headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + tok } });
+    c.url = r.ok ? URL.createObjectURL(await r.blob()) : "";
+  } catch (e) { c.url = ""; }
+  c.at = Date.now(); c.pending = false;
+  if (c.url) photoRefresh();
+}
+function photoRefresh() { if (document.querySelector('img[src^="data:image/gif;base64,R0lGODlh"]')) draw(); }
+function photosLoadAll() {
+  if (MOCK || !SESSION) return;
+  Object.values(PHOTOS).forEach(l => (l || []).forEach(p => {
+    if (p.path && !p.url) photoFetch(p.path);
+    if (p.thumb_path && !p.thumb_url) photoFetch(p.thumb_path);
+  }));
+}
+{ const _drawP = draw; draw = function () { const r = _drawP.apply(this, arguments); try { photosLoadAll(); } catch (e) {} return r; }; }
 const coverOf = id => { const l = PHOTOS[id] || []; return l.find(p => p.is_cover) || l[0] || null; };
 // ---- non-destructive cover (v0.9.8.3): the cover is the original photo plus a saved crop rect
 // {x,y,w,h,iw,ih} in image pixels (the framed 96:78 region; it may reach past the edges when zoomed out,
@@ -2672,7 +2707,7 @@ const MOCK_XP = (() => {
       { key: "night_owl", name: "Night owl", descr: "A hidden one.", category: "secret", rarity: "epic", xp: 500, stat: "km_total", target: 500, secret: true, active: false, sort: 3, icon: "star", unlocked: 0 }],
     seq: 10, flags: [{ id: 1, at: ago(600000), kind: "burst", detail: "3 awards in 60 seconds", rule_key: "new_spot", handle: "kai_gtr", resolved_at: null }],
     boards: [{ id: 1, name: "This week", rule_key: null, period: "week", top_n: 20, visible: true, sort: 1, since: null }, { id: 2, name: "All time", rule_key: null, period: "all", top_n: 20, visible: true, sort: 2, since: null }, { id: 3, name: "Spots", rule_key: "new_spot", period: "month", top_n: 10, visible: false, sort: 3, since: null }],
-    events: [{ id: "ev_mock1", kind: "Meets", label: "Car meet", name: "Test Night Meet", raw_date: "Sat 19 Dec, 8:00 am to 10:00 am", going: 5, scene: "night", icon: "ppl", place: "South Bank, Brisbane", club: "", blurb: "Mock event.", xp: 250, lat: -27.4745, lon: 153.0178, published: true, created_at: new Date().toISOString() }, { id: "ev_mock2", kind: "Drives", label: "Sunday drive", name: "Draft Sunday Run", raw_date: "Sun 20 Dec, 7:00 am", going: 0, scene: "sunset", icon: "mtn", place: "Mt Glorious", club: "", blurb: "", xp: 250, lat: null, lon: null, published: false, created_at: new Date().toISOString() }],
+    events: [{ id: "ev_mock1", kind: "Meets", label: "Car meet", name: "Test Night Meet", raw_date: "Sat 19 Dec, 8:00 am to 10:00 am", starts_at: new Date(Date.now() - 86400000).toISOString(), ends_at: new Date(Date.now() - 82800000).toISOString(), going: 5, scene: "night", icon: "ppl", place: "South Bank, Brisbane", club: "", blurb: "Mock event.", xp: 250, lat: -27.4745, lon: 153.0178, published: true, created_at: new Date().toISOString() }, { id: "ev_mock2", kind: "Drives", label: "Sunday drive", name: "Draft Sunday Run", raw_date: "Sun 20 Dec, 7:00 am", starts_at: new Date(Date.now() + 172800000).toISOString(), ends_at: new Date(Date.now() + 183600000).toISOString(), host_handle: "olly", going: 0, scene: "sunset", icon: "mtn", place: "Mt Glorious", club: "", blurb: "", xp: 250, lat: null, lon: null, published: false, created_at: new Date().toISOString() }],
     featured: null,
     master: true, calls: []
   };
@@ -2724,6 +2759,8 @@ function mockXp(path, body) {
   if (n === "admin_save_featured") { const a = body.p_ids || []; if (!a.length || a.length > 5) return no("bad_count"); if (new Set(a).size !== a.length) return no("bad_dupe"); M.featured = a.slice(); return ok(null); }
   if (n === "admin_reset_featured") { M.featured = null; return ok(null); }
   if (n === "admin_events") return ok(M.events.map(r => Object.assign({}, r)));
+  if (n === "admin_save_timed_event") { let r = body.p_id ? M.events.find(x => x.id === body.p_id) : null; if (body.p_id && !r) return no("not_found"); if (!r) { r = { id: "ev_m" + (++M.seq), created_at: new Date().toISOString() }; M.events.unshift(r); } Object.assign(r, { kind: body.p_kind, label: body.p_label, name: body.p_name, raw_date: body.p_date, going: body.p_going, scene: body.p_scene, icon: body.p_icon, place: body.p_place, club: body.p_club, blurb: body.p_blurb, xp: body.p_xp, lat: body.p_lat, lon: body.p_lon, published: !!body.p_published, starts_at: body.p_starts_at, ends_at: body.p_starts_at && !body.p_ends_at ? new Date(Date.parse(body.p_starts_at) + 10800000).toISOString() : body.p_ends_at, end_estimated: !!(body.p_starts_at && !body.p_ends_at), host_handle: body.p_event_host_handle || '' }); return ok(r.id); }
+  if (n === "event_catalog_timed") return ok(M.events.filter(x => x.published).map(x => Object.assign({}, x)));
   if (n === "admin_save_event") { if (!body.p_name) return no("bad_name"); if (!body.p_place) return no("bad_place"); if ((body.p_lat == null) !== (body.p_lon == null)) return no("bad_pin"); let r = body.p_id ? M.events.find(x => x.id === body.p_id) : null; if (body.p_id && !r) return no("not_found"); if (!r) { r = { id: "ev_m" + (++M.seq), created_at: new Date().toISOString() }; M.events.unshift(r); } Object.assign(r, { kind: body.p_kind, label: body.p_label, name: body.p_name, raw_date: body.p_date, going: body.p_going, scene: body.p_scene, icon: body.p_icon, place: body.p_place, club: body.p_club, blurb: body.p_blurb, xp: body.p_xp, lat: body.p_lat, lon: body.p_lon, published: !!body.p_published }); return ok(r.id); }
   if (n === "admin_delete_event") { M.events = M.events.filter(x => x.id !== body.p_id); return ok(null); }
   if (n === "admin_rules") return ok(M.rules.map(r => Object.assign({}, r)));
@@ -2928,7 +2965,7 @@ vAchievements = function (catKey) {
 // Events > Challenges tab shows the real rotating challenges instead of the demo list
 vEvents = function () {
   const t = S.evtab;
-  const shown = EV.filter(e => !FEATURED_IDS.includes(e.id) && e.id !== "home" && e.kind === t);
+  const shown = evActive().filter(e => !FEATURED_IDS.includes(e.id) && e.id !== "home" && e.kind === t);
   let h = `${title("Events")}${evTabsHtml(t)}`;
   if (t === "Map") {
     const kindIcon = { Meets: "ppl", Drives: "mtn" };
@@ -3262,7 +3299,7 @@ ADMIN_GROUPS.push(
 );
 
 // v0.9.38.0 (admin tile: Events). Server: admin_events / admin_save_event / admin_delete_event (migration 204), table meet_events. Published rows show in the app.
-Object.assign(ADMIN_ERRS, { bad_kind: "Pick Meets or Drives.", bad_date: "Pick a start date and time.", bad_place: "A place is needed (100 characters max).", bad_text: "Label or club is too long.", bad_blurb: "Description is too long (400 max).", bad_scene: "Pick a picture style.", bad_icon: "Pick an icon.", bad_going: "Going must be 0 or more.", bad_pin: "Latitude and longitude go together (use Find on map)." });
+Object.assign(ADMIN_ERRS, { bad_event_window: "Check the start and end times.", bad_event_host: "No cruiser has that handle.", bad_event_club: "Pick a listed club.", bad_kind: "Pick Meets or Drives.", bad_date: "Pick a start date and time.", bad_place: "A place is needed (100 characters max).", bad_text: "Label or club is too long.", bad_blurb: "Description is too long (400 max).", bad_scene: "Pick a picture style.", bad_icon: "Pick an icon.", bad_going: "Going must be 0 or more.", bad_pin: "Latitude and longitude go together (use Find on map)." });
 const EV_DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], EV_MONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const evClock_ = d => (d.getHours() % 12 || 12) + ":" + pad2(d.getMinutes()) + (d.getHours() < 12 ? " am" : " pm");
 function evRaw_(startLocal, endTime) {   // "2026-12-19T08:00" + "10:00" -> "Sat 19 Dec, 8:00 am to 10:00 am", the same shape the built-in events use
@@ -3271,18 +3308,14 @@ function evRaw_(startLocal, endTime) {   // "2026-12-19T08:00" + "10:00" -> "Sat
   if (endTime) { const [h, m] = endTime.split(":").map(Number); const e = new Date(d); e.setHours(h, m, 0, 0); if (e > d) t += " to " + evClock_(e); }
   return t;
 }
-function evParse_(raw) {   // back to form fields; year follows the same rule as evWhen
-  const m = /^[A-Za-z]{3}\s+(\d{1,2})\s+([A-Za-z]{3}),\s+(\d{1,2}):(\d{2})\s+(am|pm)(?:\s+to\s+(\d{1,2}):(\d{2})\s+(am|pm))?$/i.exec(raw || ""); if (!m) return { start: "", end: "" };
-  const mo = EV_MON[m[2].toLowerCase()], to24 = (h, ap) => (+h % 12) + (ap.toLowerCase() === "pm" ? 12 : 0), now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  let d = new Date(now.getFullYear(), mo, +m[1], to24(m[3], m[5]), +m[4]); if (t0 - d > 180 * 86400000) d = new Date(now.getFullYear() + 1, mo, +m[1], to24(m[3], m[5]), +m[4]);
-  return { start: localDT(d.toISOString()), end: m[6] ? pad2(to24(m[6], m[8])) + ":" + m[7] : "" };
-}
-const evForm_ = r => { const n = !r; r = r || { kind: "Meets", label: "Car meet", xp: 250, going: 0, scene: "garage", icon: "ppl", published: false }; const pr = n ? { start: "", end: "" } : evParse_(r.raw_date);
+function evParse_(raw) { return { start: "", end: "" }; }   // legacy text is display-only; real schedules come from starts_at/ends_at
+const evForm_ = r => { const n = !r; r = r || { kind: "Meets", label: "Car meet", xp: 250, going: 0, scene: "garage", icon: "ppl", published: false }; const pr = n ? { start: "", end: "" } : (r.starts_at ? evSchedule_(r) : evParse_(r.raw_date));
   return `<div class="cr-form" style="margin-top:8px">
     ${fld_("ev-name", "Event name", r.name || "", 'maxlength="60"')}
     <div class="cr-row-between" style="gap:8px">${sel_("ev-kind", "Type", ["Meets", "Drives"], r.kind)}${fld_("ev-label", "Tag (e.g. Car meet)", r.label || "", 'maxlength="30"')}</div>
     <div class="cr-field"><label for="ev-start">Starts</label><input id="ev-start" type="datetime-local" value="${esc(pr.start)}"></div>
-    <div class="cr-field"><label for="ev-end">Ends at (optional, same day)</label><input id="ev-end" type="time" value="${esc(pr.end)}"></div>
+    <div class="cr-field"><label for="ev-end">Ends at (optional - defaults to 3 hours after start, marked estimated)</label><input id="ev-end" type="time" value="${esc(pr.end)}"></div>
+    <div class="cr-field"><label for="ev-host">Host handle (optional, links past events to their profile)</label><input id="ev-host" value="${esc(r.host_handle || "")}" maxlength="20"></div>
     ${!n && !pr.start ? `<p class="cr-small">Current date text: ${esc(r.raw_date)}. Pick a new start to replace it.</p>` : ""}
     ${fld_("ev-place", "Place", r.place || "", 'maxlength="100"')}
     <div class="cr-btnrow" style="margin:0 0 6px">${btn_("evfind", "", "Find on map")}</div>
@@ -3298,7 +3331,7 @@ ADMIN_GROUPS.push({ key: "events", sec: "community", label: "Events",
   body: d => !d ? '<p class="cr-small">Loading\u2026</p>' : `<p class="cr-small">Meets and drives you add here show in the Events tab and on the map once published. The ${EV.filter(e => !e.db && e.id !== "home").length} built-in events are sample content and cannot be edited here.</p>${msg_("events")}
     ${ADMIN_EDIT.events === "new" ? `<div class="cr-card"><p class="cr-card-title">New event</p>${evForm_(null)}</div>` : btn_("evedit", "new", "+ New event")}
     ${d.length ? d.map(r => `<div class="cr-card" data-ev="${esc(r.id)}"><div class="cr-row-between" style="gap:8px"><p class="cr-card-title" style="margin:0;min-width:0">${esc(r.name)}</p><span class="cr-chip ${r.published ? "ad-chip-live" : ""}">${r.published ? "Published" : "Draft"}</span></div>
-      <p class="cr-small">${esc(r.kind)} \u00b7 ${esc(r.raw_date)} \u00b7 ${esc(r.place)}${r.lat == null ? " \u00b7 no pin" : ""}</p>
+      <p class="cr-small">${esc(r.kind)} \u00b7 ${esc(r.raw_date)} \u00b7 ${esc(r.place)}${r.lat == null ? " \u00b7 no pin" : ""}${r.starts_at ? "" : ' \u00b7 <b style="color:var(--gold)">needs schedule</b>'}</p>
       ${ADMIN_EDIT.events === r.id ? evForm_(r) : `<div class="cr-btnrow" style="margin:0">${btn_("evedit", r.id, "Edit")}${btn_("evtoggle", r.id, r.published ? "Unpublish" : "Publish")}${btn_("evdel", r.id, "Delete")}</div>`}</div>`).join("") : '<p class="cr-small" style="margin-top:10px">No events of your own yet.</p>'}` });
 
 // v0.9.38.0 (admin tile: Featured content). Server: admin_featured / admin_save_featured / admin_reset_featured (migration 205), table featured_config.
@@ -3603,7 +3636,11 @@ async function adminDo(name, arg) {
       if (!(xp >= 0 && xp <= 2000)) { A_MSG.events = "XP must be 0 to 2,000."; return draw(); }
       if (!(go >= 0)) { A_MSG.events = ADMIN_ERRS.bad_going; return draw(); }
       if ((la === "") !== (lo === "") || (la !== "" && (isNaN(Number(la)) || isNaN(Number(lo))))) { A_MSG.events = ADMIN_ERRS.bad_pin; return draw(); }
-      await rpc("admin_save_event", { p_id: nw ? null : arg, p_kind: gv("ev-kind"), p_label: gv("ev-label"), p_name: gv("ev-name"), p_date: keepRaw, p_going: Math.round(go), p_scene: gv("ev-scene"), p_icon: gv("ev-icon"), p_place: gv("ev-place"), p_club: gv("ev-club"), p_blurb: (document.getElementById("ev-blurb") || {}).value.trim(), p_xp: Math.round(xp), p_lat: la === "" ? null : Number(la), p_lon: lo === "" ? null : Number(lo), p_published: gc("ev-pub") });
+      const sMs = evLocalToMs(gv("ev-start")), eEnd = gv("ev-end"), eMs = sMs && eEnd ? evLocalToMs(gv("ev-start").slice(0, 10) + "T" + eEnd) : NaN;
+      const endMs = Number.isFinite(eMs) && eMs > sMs ? eMs : (Number.isFinite(eMs) && Number.isFinite(sMs) ? eMs + 86400000 : NaN);   // overnight meets end after midnight
+      try {
+        await rpc("admin_save_timed_event", { p_id: nw ? null : arg, p_kind: gv("ev-kind"), p_label: gv("ev-label"), p_name: gv("ev-name"), p_date: keepRaw, p_going: Math.round(go), p_scene: gv("ev-scene"), p_icon: gv("ev-icon"), p_place: gv("ev-place"), p_club: gv("ev-club"), p_blurb: (document.getElementById("ev-blurb") || {}).value.trim(), p_xp: Math.round(xp), p_lat: la === "" ? null : Number(la), p_lon: lo === "" ? null : Number(lo), p_published: gc("ev-pub"), p_starts_at: Number.isFinite(sMs) ? new Date(sMs).toISOString() : null, p_ends_at: Number.isFinite(endMs) ? new Date(endMs).toISOString() : null, p_event_club_id: null, p_event_host_handle: gv("ev-host") || null });
+      } catch (err) { A_MSG.events = ADMIN_ERRS[err.message] || err.message; return draw(); }
       ADMIN_EDIT.events = null; await loadDbEvents(); return done("events", "Saved " + nm + ".", "events");
     }
     if (name === "chedit" || name === "acedit") { const g = name === "chedit" ? "challenges" : "achievements"; ADMIN_EDIT[g] = arg || null; A_MSG[g] = ""; return draw(); }
@@ -3954,7 +3991,7 @@ function clubPageHtml(d) {
     : c.my_status === "pending" ? `<button class="cr-btn" data-variant="done" ${act("cs", "cancel", c.id)}>Request sent · tap to cancel</button>`
     : `<button class="cr-btn" ${act("cs", tok ? "jointoken" : "join", tok || c.id)}>${c.visibility === "invite" ? "Request to join" : "Join"}</button>`;
   return `${subHead("Back to clubs")}<div class="cr-hero">${scene("lot", "cr-hero-img")}<div class="cr-hero-text"><p class="cr-hero-plate">${esc(c.name).toUpperCase()}</p><p class="cr-small">${esc(csStyle(c.style))} · ${c.visibility === "invite" ? "Invite only" : "Public"} · ${c.members} member${c.members === 1 ? "" : "s"}</p></div></div>
-  ${body}${act1}${CS.msg ? `<p class="cr-small" style="color:var(--lime)">${esc(CS.msg)}</p>` : ""}`;
+  ${body}${evProfileHistory(e => e.clubId === c.id)}${act1}${CS.msg ? `<p class="cr-small" style="color:var(--lime)">${esc(CS.msg)}</p>` : ""}`;
 }
 const csField = (id, label, val, extra) => `<div class="cr-field"><label>${label}</label><input id="${id}" autocomplete="off" ${extra || ""} value="${esc(val)}"></div>`;
 function manageHtml(d) {
@@ -4170,17 +4207,92 @@ const CLUBS = {
 };
 // v0.9.24: event dates read "Today" / "Tomorrow" when that is true in the user's local time, else the written date. One helper, used by the EV getter,
 // so lists, featured cards, event page, map popup, club events and Home all follow it. Re-evaluated on every draw, plus a redraw at local midnight.
-const EV_MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-function evWhen(raw) {
-  const m = /^[A-Za-z]{3}\s+(\d{1,2})\s+([A-Za-z]{3})([\s\S]*)$/.exec(raw || ""); if (!m) return raw;
-  const mo = EV_MON[m[2].toLowerCase()]; if (mo == null) return raw;
-  const now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  let d = new Date(now.getFullYear(), mo, +m[1]); if (t0 - d > 180 * 86400000) d = new Date(now.getFullYear() + 1, mo, +m[1]);
-  const diff = Math.round((d - t0) / 86400000);
-  return diff === 0 ? "Today" + m[3] : diff === 1 ? "Tomorrow" + m[3] : raw;
+// Event discovery and history share the same Brisbane schedule. No yearly rollover.
+const EVENT_DEFAULT_MS = 3*60*60*1000;
+const EVENT_TZ = 'Australia/Brisbane';
+const evDTFmt = new Intl.DateTimeFormat('en-CA', {timeZone:EVENT_TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const evDayFmt = new Intl.DateTimeFormat('en-AU', {timeZone:EVENT_TZ, weekday:'short',day:'numeric',month:'short',year:'numeric'});
+const evTimeFmt = new Intl.DateTimeFormat('en-AU', {timeZone:EVENT_TZ, hour:'numeric',minute:'2-digit',hour12:true});
+function evLocal(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const p=Object.fromEntries(evDTFmt.formatToParts(ms).map(x=>[x.type,x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
-(function evMidnight() { const n = new Date(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 5); setTimeout(() => { try { if (typeof draw === "function") draw(); } catch (e) {} evMidnight(); }, next - n); })();
-const evMk = a => ({id:a[0],kind:a[1],label:a[2],name:a[3],get date(){ return evWhen(a[4]); },rawDate:a[4],going:a[5],scene:a[6],icon:a[7],place:a[8],club:a[9],eta:a[10],blurb:a[11],xp:a[12],cover:a[0]==='home',lat:a[13],lon:a[14]});
+function evLocalToMs(local) {
+  if (!/^20[2-9]\d-\d\d-\d\dT\d\d:\d\d$/.test(local)) return NaN;
+  const ms=Date.parse(local+':00+10:00');
+  return Number.isFinite(ms) && evLocal(ms)===local ? ms : NaN;
+}
+function evDateLabel(start, end, relative=false, now=Date.now()) {
+  if (!Number.isFinite(start)) return '';
+  const day=evLocal(start).slice(0,10);
+  const label=relative && day===evLocal(now).slice(0,10) ? 'Today' : relative && day===evLocal(now+86400000).slice(0,10) ? 'Tomorrow' : evDayFmt.format(start);
+  return label+', '+evTimeFmt.format(start)+(Number.isFinite(end) ? ' to '+(day===evLocal(end).slice(0,10)?'':evDayFmt.format(end)+', ')+evTimeFmt.format(end) : '');
+}
+function evSchedule_(r) { return { start:evLocal(Date.parse(r.starts_at)), end:r.end_estimated ? '' : evLocal(Date.parse(r.ends_at)) }; }
+function evState(e, now=Date.now()) {
+  if (!e || !Number.isFinite(e.startMs) || !Number.isFinite(e.endMs) || e.endMs <= e.startMs) return 'needs-schedule';
+  return now>=e.endMs ? 'ended' : now<e.startMs ? 'upcoming' : 'on-now';
+}
+function evDiscoverable(e, now=Date.now()) { const state=evState(e,now); return state==='upcoming'||state==='on-now'; }
+const evActive = (now=Date.now()) => EV.filter(e=>evDiscoverable(e,now)).sort((a,b)=>a.startMs-b.startMs||a.id.localeCompare(b.id));
+const evHistory = () => EV.filter(e=>evState(e)==='ended').sort((a,b)=>b.endMs-a.endMs||a.id.localeCompare(b.id));
+let evClockTimer=0;
+function evClockTick(redraw=false) {
+  clearTimeout(evClockTimer);
+  const now=Date.now();
+  const nextMidnight=evLocalToMs(evLocal(now+86400000).slice(0,10)+'T00:00');
+  let next=Number.isFinite(nextMidnight)?nextMidnight:now+3600000;
+  for (const e of EV) if (evDiscoverable(e,now)) {
+    if (e.startMs>now) next=Math.min(next,e.startMs);
+    if (e.endMs>now) next=Math.min(next,e.endMs);
+  }
+  evClockTimer=setTimeout(()=>evClockTick(true),Math.max(1,next-now));
+  if (redraw && (cur.v==='view-events'||cur.v==='view-home'||['event','club','rclub','license'].includes(cur.sub))) draw();
+}
+function evProfileHistory(matches) {
+  const rows=evHistory().filter(matches);
+  if (!rows.length) return '';
+  return '<h2 class="cr-h2">Past events</h2>'+rows.map(e=>`<button class="cr-card cr-hostlink" ${act('sub','event',e.id)}><div><p class="cr-card-title">${esc(e.name)}</p><p class="cr-small">${esc(e.date)} · ${esc(e.place)}</p></div><span class="cr-chev">›</span></button>`).join('');
+}
+const evAtVenue = rows => {
+  const venues = new Map();
+  for (const e of rows) {
+    if (!Number.isFinite(e.lat) || !Number.isFinite(e.lon) || !S.evTypes[e.kind]) continue;
+    const key = `${e.lat},${e.lon}`;
+    if (!venues.has(key)) venues.set(key, []);
+    venues.get(key).push(e);
+  }
+  return venues;
+};
+function evVenueLayer(m) {
+  const rows = evAtVenue(evActive());
+  const data = {type:'FeatureCollection', features:Array.from(rows, ([key, events]) => ({type:'Feature',properties:{key,count:events.length,kind:events[0].kind},geometry:{type:'Point',coordinates:[events[0].lon,events[0].lat]}}))};
+  m.addSource('cru-event-venues',{type:'geojson',data,cluster:true,clusterRadius:48,clusterMaxZoom:14});
+  m.addLayer({id:'cru-event-clusters',type:'circle',source:'cru-event-venues',filter:['has','point_count'],paint:{'circle-radius':19,'circle-color':'#45c8ff','circle-stroke-color':'#0b1016','circle-stroke-width':2}});
+  m.addLayer({id:'cru-event-venues',type:'circle',source:'cru-event-venues',filter:['!',['has','point_count']],paint:{'circle-radius':['case',['>', ['get','count'],1],15,10],'circle-color':['match',['get','kind'],'Drives','#ffd54a','#45c8ff'],'circle-stroke-color':'#0b1016','circle-stroke-width':2}});
+  const glyph = m.getStyle().glyphs;
+  if (glyph) m.addLayer({id:'cru-event-counts',type:'symbol',source:'cru-event-venues',filter:['any',['has','point_count'],['>', ['coalesce',['get','count'],0],1]],layout:{'text-field':['to-string',['coalesce',['get','point_count'],['get','count']]],'text-font':['Noto Sans Regular'],'text-size':12,'text-allow-overlap':true},paint:{'text-color':'#07090b'}});
+  let popup;
+  m.on('click','cru-event-clusters', async e=>{
+    const f=e.features?.[0]; if(!f) return;
+    try { const zoom=await m.getSource('cru-event-venues').getClusterExpansionZoom(f.properties.cluster_id); if(m===evmap) m.easeTo({center:f.geometry.coordinates,zoom}); } catch (_) {}
+  });
+  m.on('click','cru-event-venues', e=>{
+    const f=e.features?.[0]; if(!f) return;
+    const all=(rows.get(f.properties.key)||[]).filter(x=>evDiscoverable(x)); if(!all.length) return;
+    popup?.remove();
+    popup=new maplibregl.Popup({maxWidth:'280px',offset:12}).setLngLat(f.geometry.coordinates).setHTML(`<div class="cr-venue-events"><p class="cr-card-title">${esc(all[0].place)}</p>${all.map(x=>`<button class="cr-mini" type="button" data-evview="${esc(x.id)}"><b>${esc(x.name)}</b><span>${esc(x.date)}</span>${x.club?`<span>${esc(x.club)}</span>`:''}</button>`).join('')}</div>`).addTo(m);
+  });
+  return data.features.map(f=>f.geometry.coordinates);
+}
+
+const EV_MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function evWhen(raw) { return raw; }   // superseded by evDateLabel on real timestamps; kept for legacy text fallback
+const evMk = (a, sch) => { const e = {id:a[0],kind:a[1],label:a[2],name:a[3],rawDate:a[4],going:a[5],scene:a[6],icon:a[7],place:a[8],club:a[9],eta:a[10],blurb:a[11],xp:a[12],cover:a[0]==='home',lat:a[13],lon:a[14]};
+  if (sch) { e.startMs = sch.start; e.endMs = sch.end; e.endEstimated = !!sch.estimated; e.hostHandle = sch.host || ''; e.clubId = sch.clubId || null; }
+  Object.defineProperty(e, 'date', { get() { return Number.isFinite(this.startMs) ? evDateLabel(this.startMs, this.endMs, true) + (this.endEstimated ? ' (est. end)' : '') : this.rawDate; } });
+  return e; };
 const EV = [
  ['e1','Meets','Featured meet','Cars & Coffee Brisbane','Sat 5 Dec, 6:30 am',120,'garage','ppl','Turbo Dr, Coorparoo','Cars & Coffee Brisbane','12 min · 6.4 km','Final meet for 2026. Family friendly morning, supporting the Radio Lollipop charity.',250,-27.4923,153.0495],
  ['e2','Meets','Cars and coffee','Idle & Flow','Sat 5 Dec, 8:00 am to 10:00 am',80,'lot','ppl','The Hills of Rivermakers, Morningside','Rivermakers','16 min · 8.8 km','Last one for 2026. Mixed JDM, Euro, muscle and classics, coffee, free entry.',250,-27.4515,153.0884],
@@ -4196,13 +4308,19 @@ const EV = [
  ['e12','Meets','Car meet','Rocks Cafe Christmas Special','Sat 19 Dec, 8:00 am to 11:00 am',75,'garage','ppl','Griffin','Rocks Cafe','30 min · 29 km','Christmas special car meet at Rocks Cafe.',250,-27.2772,153.0413],
  ['home','Meets','On tomorrow','Midweek Meetup','Tomorrow, 6:00 pm to 10:00 pm',12,'sunset','ppl','Nudgee Beach (demo)','Apex Social','18 min · 11 km','Casual weeknight meet by the water. Demo meet so the Upcoming filter has something to show.',150,-27.3538,153.0958]
 ].map(evMk);
+const EV_SCHED = { e1:[6,30,null], e2:[8,0,10,0], e3:[9,0,null], e4:[8,0,12,0], e5:[7,0,9,0], e6:[19,0,null], e7:[7,30,null], e8:[7,0,10,0], e9:[7,0,null], e10:[18,0,null], e11:[8,0,10,0], e12:[8,0,11,0] };
+const EV_DAY = { e1:5, e2:5, e3:5, e4:6, e5:6, e6:11, e7:13, e8:13, e9:13, e10:13, e11:19, e12:19 };
+for (const e of EV) { const d = EV_DAY[e.id], t = EV_SCHED[e.id]; if (d && t) { e.startMs = Date.UTC(2026, 11, d, t[0] - 10, t[1]); e.endMs = t[2] == null ? e.startMs + EVENT_DEFAULT_MS : Date.UTC(2026, 11, d, t[2] - 10, t[3]); e.endEstimated = t[2] == null; } }
 const evById = id => EV.find(e => e.id === id);
+{ const h = evById('home'); if (h) { const n = Date.now(), day = evLocal(n + 86400000).slice(0, 10); h.startMs = evLocalToMs(day + 'T18:00'); h.endMs = evLocalToMs(day + 'T22:00'); } }
 // v0.9.38.0: admin-made events (table meet_events, published only) join the built-in list. Reloaded at login and after every admin save.
 async function loadDbEvents() {
   try {
-    const rows = MOCK ? MOCK_XP.events.filter(r => r.published) : await api("GET", "meet_events?select=*&published=eq.true&order=created_at");
+    let rows;
+    if (MOCK) rows = MOCK_XP.events.filter(r => r.published);
+    else { try { rows = await rpc("event_catalog_timed", {}); } catch (e1) { rows = await api("GET", "meet_events?select=*&published=eq.true&order=created_at"); } }   // event_catalog_timed lands with the lifecycle migration; the old read is the fallback until it does
     for (let i = EV.length - 1; i >= 0; i--) if (EV[i].db) EV.splice(i, 1);
-    (rows || []).forEach(r => { const e = evMk([r.id, r.kind, r.label, r.name, r.raw_date, r.going, r.scene, r.icon, r.place, r.club, "", r.blurb, r.xp, r.lat, r.lon]); e.db = true; EV.push(e); });
+    (rows || []).forEach(r => { const e = evMk([r.id, r.kind, r.label, r.name, r.raw_date, r.going, r.scene, r.icon, r.place, r.club, "", r.blurb, r.xp, r.lat, r.lon], { start: Date.parse(r.starts_at), end: Date.parse(r.ends_at), estimated: !!r.end_estimated, host: r.host_handle || '', clubId: r.event_club_id || null }); e.db = true; EV.push(e); });
   } catch (e) { /* the built-in events stay */ }
   try {
     const fr = MOCK ? (MOCK_XP.featured ? [{ ids: MOCK_XP.featured }] : []) : await api("GET", "featured_config?select=ids&id=eq.1");
@@ -4220,7 +4338,7 @@ const FEATURED_DEFAULT = ['e1', 'e10', 'e6'], FEATURED_IDS = FEATURED_DEFAULT.sl
 // Popup placement: the marker coordinate is the pin TIP and the pin is 36px tall, so every anchor needs its own offset. A single radial number put side-anchored cards
 // beside the pin's foot with the tail pointing at empty map. These aim the tail at the pin head/body for all 8 anchors.
 const POP_OFFSET = { 'top': [0, 2], 'top-left': [0, 2], 'top-right': [0, 2], 'bottom': [0, -36], 'bottom-left': [0, -36], 'bottom-right': [0, -36], 'left': [16, -21], 'right': [-16, -21] };
-const featured = () => FEATURED_IDS.map(evById);
+const featured = () => FEATURED_IDS.map(evById).filter(e => e && evDiscoverable(e));
 // Attendee tiers (Olly 9:51pm): strictly more than 100 = purple, strictly more than 500 = gold, wherever the event appears.
 // Featured events keep their standing gold treatment (card) and normal type pin, so no tier on them. Counts are demo data; the +1 is the local Join.
 const evCount = e => e.going + (S.joined[e.id] ? 1 : 0);
@@ -4297,7 +4415,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.44.1';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.45.0';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { acct:{host:true, runner:false, plan:'middle'}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', listing:'listed', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:(()=>{try{return JSON.parse(localStorage.getItem('cruise-joined')||'{}')||{}}catch(e){return {}}})(), following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Meets', evfilterOpen:false, evTypes:{Meets:true, Drives:true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -4354,7 +4472,7 @@ function scene(kind, cls) {
 }
 const xpBar = (p, tier) => `<div class="cr-xp${tier ? ' cr-xp-tier' : ''}"><div style="width:${p}%"></div></div>`;
 const act = (a, ...r) => `data-act="${a}" data-arg="${r.join('|')}"`;
-const joinBtn = (e, small, solid) => S.joined[e.id]
+const joinBtn = (e, small, solid) => evState(e) === 'ended' ? '<span class="cr-chip">Ended</span>' : S.joined[e.id]
   ? `<button class="cr-btn${small ? ' cr-btn-sm' : ''}" data-variant="done" aria-pressed="true" ${act('leave', e.id)}>\u2713 You are in</button>`
   : `<button class="cr-btn${small ? ' cr-btn-sm' : ''}${tc(e)}"${small && !solid ? ' data-variant="ghost"' : ''} ${act('join', e.id)}>${small ? 'Join' : ic('flag') + ' Join event'}</button>`;
 const title = t => `<h2 class="cr-title"><span class="cr-bars"><i></i><i></i><i></i></span>${t}</h2>`;
@@ -4408,7 +4526,7 @@ function evTabsHtml(t) {
 }
 function vEvents() {
   const t = S.evtab, f = evById('e1');
-  const shown = EV.filter(e => !FEATURED_IDS.includes(e.id) && e.id !== 'home' && e.kind === t);   // featured ones live in the carousel, not the list
+  const shown = evActive().filter(e => !FEATURED_IDS.includes(e.id) && e.id !== 'home' && e.kind === t);   // featured ones live in the carousel, not the list
   let h = `${title('Events')}${evTabsHtml(t)}`;
   if (t === 'Map') {   // Olly 12:52: Map hides everything; 1:02: legend only under a clickable filter
     const kindIcon = { Meets: 'ppl', Drives: 'mtn' };
@@ -4435,22 +4553,7 @@ function evmapInit() {
   evmap.on('load', () => {
     if (evmap.getLayer('poi_transit')) evmap.setFilter('poi_transit', ['match', ['get', 'class'], ['airport', 'rail'], true, false]);   // hide bus stops here too
     for (const id of ['poi_r1', 'poi_r7', 'poi_r20']) if (evmap.getLayer(id)) evmap.setFilter(id, ['all', evmap.getFilter(id) || true, ['!=', ['get', 'class'], 'bus']]);
-    const pts = [];
-    for (const e of EV) {
-      if (e.lat == null || e.lon == null) continue;
-      pts.push([e.lon, e.lat]);
-      // the marker element is a bare wrapper: MapLibre owns its position (absolute + transform) and nothing of ours may touch it.
-      // The visible pin is a child, so no layout rule (position, margin) can displace the marker off its coordinates (item 8).
-      const pinEl = document.createElement('div'); pinEl.className = 'cr-pinw';
-      pinEl.dataset.lng = e.lon; pinEl.dataset.lat = e.lat;
-      pinEl.innerHTML = '<span class="cr-pin cr-pin-' + e.kind.toLowerCase() + tc(e) + '">' + ic(e.icon) + '</span>';
-      if (!S.evTypes[e.kind]) pinEl.style.display = 'none';
-      const mk = new maplibregl.Marker({ element: pinEl, anchor: 'bottom' }).setLngLat([e.lon, e.lat]);
-      pinEl.style.cursor = 'pointer';
-      mk.setPopup(new maplibregl.Popup({ closeButton: false, maxWidth: '230px', offset: POP_OFFSET })
-        .setHTML(`<div class="cr-evpop${tc(e)}" data-evview="${e.id}" style="cursor:pointer">${evPhotoUrl(e) ? `<img class="cr-evpop-img" src="${evPhotoUrl(e)}" alt="" loading="lazy">` : ''}<p class="cr-card-title">${e.name}</p><p class="cr-small">${e.going + (S.joined[e.id] ? 1 : 0)} going</p><button class="cr-btn cr-btn-sm${tc(e)}" data-evgo="${e.id}" style="margin-top:8px">Get there</button></div>`));
-      mk.addTo(evmap);
-    }
+    const pts = evVenueLayer(evmap);   // one pin per venue, clustered when zoomed out; tap opens that venue's event list
     if (pts.length) {   // fitBounds takes two corners, not a point list
       const lons = pts.map(p => p[0]), lats = pts.map(p => p[1]);
       evmap.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 55, duration: 0 });
@@ -4525,6 +4628,7 @@ function licenseHtml(h) {
   <div class="cr-stats cr-stats-4"><div class="cr-stat"><b>${v(st.meets)}</b><span>Meets</span></div><div class="cr-stat"><b>${v(st.discoveries)}</b><span>Discoveries</span></div><div class="cr-stat"><b>${v(st.convoys)}</b><span>Convoys</span></div><div class="cr-stat"><b>${v(st.streak)}</b><span>Streak</span></div></div>
   <h2 class="cr-h2">Clubs</h2>${(L.clubs || []).length ? L.clubs.map(c => `<div class="cr-card"><p class="cr-card-title">${esc(c.name)}</p></div>`).join('') : '<p class="cr-note">No clubs yet.</p>'}
   <h2 class="cr-h2">Best achievements</h2>${(L.achievements || []).length ? `<div class="cr-pills">${L.achievements.map(a => `<span class="cr-chip cr-chip-hot">${esc(a.name)}</span>`).join('')}</div>` : '<p class="cr-note">None unlocked yet.</p>'}
+  ${evProfileHistory(e => e.hostHandle === L.handle)}
   <h2 class="cr-h2">Garage</h2>${(L.garage || []).length ? L.garage.map(c => `<div class="cr-card"><div class="cr-row-between"><p class="cr-card-title">${c.year ? c.year + ' ' : ''}${esc(c.make || '')} ${esc(c.model || '')}</p>${c.favourite ? '<span class="cr-chip cr-chip-hot">Favourite</span>' : ''}</div></div>`).join('') : '<p class="cr-note">Nothing in the garage yet.</p>'}
   <p class="cr-note">Public view only. No live location, plates or private notes.</p>`;
 }
@@ -4623,7 +4727,7 @@ function vSub(d) {
   }
   if (d.sub === 'club') {
     const c = CLUBS[a], on = !!S.following[a], al = !!S.alerts[a];
-    const evs = EV.filter(e => e.club === c.name);
+    const evs = evActive().filter(e => e.club === c.name);
     return `${subHead('Back to clubs')}<div class="cr-hero">${scene('lot','cr-hero-img')}<div class="cr-hero-text"><p class="cr-hero-plate">${c.name.toUpperCase()}</p><p class="cr-small">Hosted by ${c.host} · ${c.followers + (on && a !== 'crewx' ? 1 : 0)} followers</p><p class="cr-small">${c.about}</p></div></div>
     ${on ? `<button class="cr-btn" data-variant="done" ${act('follow',a)}>Following ✓ (tap to unfollow)</button>` : `<button class="cr-btn" ${act('follow',a)}>Follow ${c.name}</button>`}
     <div class="cr-card"><div class="cr-toggle"><div><div class="cr-toggle-label">Text me meet alerts</div><div class="cr-toggle-hint">${al ? 'On for 04•• ••• 321 (demo number). Reply STOP anytime.' : on ? 'Off. Cruise texts you when this club posts a meet.' : 'Follow the club first to turn this on.'}</div></div>${sw('alert',a,al,'Text me meet alerts',!on)}</div><p class="cr-note" style="margin-top:8px">One toggle per club. Turning it on is your consent under Australian spam rules, and Cruise records it. Demo: no real texts are sent.</p></div>
@@ -5844,7 +5948,7 @@ if (map.isStyleLoaded()) applyTheme(map);
   const sync = () => document.querySelectorAll(SEL).forEach(c => { if (ro && !seen.has(c)) { seen.add(c); ro.observe(c); } build(c); });
   new MutationObserver(sync).observe(document.body, { childList: true, subtree: true }); sync();
 })();
-boot();
+boot(); evClockTick();
 // v0.9.25.5 self-update: the host caches the page for up to 10 minutes and an iPhone home-screen app can keep an old copy alive for days.
 // On every open and every return to the app, ask the server for the live page (never from cache), compare its version, and reload once if it is newer.
 // Never mid-cruise: if driving, it waits until the cruise ends. One reload per version, so it can never loop.
