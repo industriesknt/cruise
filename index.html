@@ -4451,7 +4451,7 @@ const BUILDS = {
  falcon:{springFront:'10k',springRear:'9k',engine:'Barra 4.0T, unopened bottom end',barFront:'Stock bar',barRear:'Stock bar',skirts:'Stock',fendersFront:'Stock guards',fendersRear:'Stock guards',wheels:'18x9.5 +22',ecu:'Haltech',power:'320 kW'}
 };
 
-const BETA_VERSION = '0.9.46.2';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
+const BETA_VERSION = '0.9.46.3';   // shipped sizes in the history I hold: 347,421 > 347,572 > 347,891 > 348,041 > 354,659 > 470,280 > 486,211 > this one
 const S = { acct:{host:false, runner:false, plan:null}, hostMore:false, hostMap:false, clubForm:{style:'meets', vis:'public', listing:'listed', nights:'weekly', name:'', where:'', rules:'', desc:''}, clubMade:null, xp:0, joined:(()=>{try{return JSON.parse(localStorage.getItem('cruise-joined')||'{}')||{}}catch(e){return {}}})(), following:{crewx:true}, alerts:{crewx:true}, challenge:3, claimed:false, driving:'s14', status:'Open to cruise', zones:true, legend:false, rewards:{}, requested:{}, extra:[], builds:BUILDS, evtab:'Map', evfilterOpen:false, evTypes:{Meets:true, Drives:true, Challenges:true, 'Photo spots':true}, pinf:'All', host:'form', posted:0, scan:'idle', editBuild:null, adding:false, saved:{}, route:{}, cal:{}, badge:null, spots:{}, toast:'' };
 const n0 = n => n.toLocaleString('en-AU');
 function level() {
@@ -4831,7 +4831,7 @@ function paintNearby() {
   const el = $('#nearby'); if (!el) return;
   el.innerHTML = '';
   if (!nearbyRows) { el.innerHTML = ''; return; }
-  if (!nearbyRows.length) { el.innerHTML = '<div class="cr-card" style="min-width:100%;"><p class="cr-note" style="text-align:center;">Nothing nearby yet. Seed data only, around Logan.</p></div>'; return; }
+  if (!nearbyRows.length) { el.innerHTML = '<div class="cr-card" style="min-width:100%;"><p class="cr-note" style="text-align:center;">No eligible events, cruisers or photo spots to show right now.</p></div>'; return; }
   for (const r of nearbyRows) {
     const d = document.createElement('div'); d.className = 'cr-mini';
     d.innerHTML = '<span class="cr-mini-dot"></span><b></b><span></span><em></em>';
