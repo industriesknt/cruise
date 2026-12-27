@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" style="background:#07090b">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#07090b">
-<script>try{if(localStorage.getItem("cruise-theme")==="light"){document.documentElement.setAttribute("data-theme","light");}}catch(e){}</script>
+<script>try{if(localStorage.getItem("cruise-theme")==="light"){document.documentElement.setAttribute("data-theme","light");document.documentElement.style.background="#f2f6fa";}}catch(e){}</script>
 <title>Cruise</title>
 <style>
 @font-face {font-family:CruiseWordmark;src:url(data:font/woff2;base64,d09GMgABAAAAAAWcABMAAAAADHgAAAU3AAIAQgAAAAAAAAAAAAAAAAAAAAAAAAAAGhwbIBwqP0hWQVJGBmA/U1RBVHQnJgBcL2ARCAqDeIMJMIMAATYCJAMgCxIABCAFiQIHIBuuCgiuCmxj2lA3+kAxrWbDfbO0jJx7sS/kY/D/fc7y3Pcl+YvcrhmXe5JoGHkZwIZVAGAHAOCDNXebJ4mLLvHT3JD4du/SwBMpUQoxwdPX7e3+OcA84AOwSOMMDq0q8a2NkP4H8M9uX/upDdB4srgyxsf4GHN5F76EFbCDApJQND42qrbzVZE0sENZn7raUtXpq8q9CUIf3Nqy5MMgIAMADEM4REiEEJBQ6EDTZuzvkCYAqNcDAAEJPfRiumYy+zY7GuTVfsP2UAVjID1OhoAaIZhkDDwgACCiLcNfTRcgsMt1OgvsRFsFMDdvRhsYZR2Bs6C/Rv4V8McAy+eXeg73C78AAdg0exHoxBDCI6AqAgp2+E7BiQBkFHoZZpK9GGCSTofdCwQg06/I5GzV0kBrCl0nY+RafyCi9CAPApA917jmkAuL99R29CuGDh1x7CQYAzDAAVUOAVUBswBlPEbEAFMtbNw8/PXAiusfme5zt5vdVGasXmFo9CIZeeZ0xLyndYSELVSSjf4V5OVgFXKxgvk4QIlCcJ1AqSLKuylDqK4GADwAFRADl4GrAEAAAAghXH6rWhaE5cqYxjA98emb5ZpueSZtoHzilfSEq0AiDWGNnAx02zRoWJOuJhM2nPTcTTjhxmeTsq3NT7pGaro6ycwyvGJSKZiiCD7fRh5MaHjqJiRlkZyZejIh6MM0IEBiMkupu9/Y+eDvP+z8u37F4sfcjsqHMQMPDcQ5Y/H4/4UlL3w/aTFMz5IXOf/rxj3f1PTMC6s6b/rtK51/I5eyHus/rGyvvGJneWY7v9x8sbhok13B7lQYuuJXa/7wqyTXqwyrFj+7AbeWGGFJoIQXFiAE9OAB6AXgEL0MssIPL98keBGe3sCKqm8xXy2aUtOmbQOWpT+bQtzl02//bI5vC8z33jN9sRMfxp5liELZresJgZ9Xm+fT+m3d35mLSqoEuPfe69at5RuP6IfahVSYlHKZhIvuNHrhqzkBn/zRkvzxyZyu79x66ztd58x5sY8+GtaU/eubT//7/cuPPuzbN3zv9tvfC5kTpoLON2aVkmbhTHhH69QxdfPn196/4473QTeXdvzib4eCPSQ3uJv5+4vohNwXU7vNnVvRO+98/Menfzblf35637u33fZunQ5x4ZtcLTUkcdA9085MDtHbAIWVE7wv6jDBP3bhpuXdNbMtMx8CGFP2yEfv3Zgd91t63JcAT7t8MMB7HZeeVZ8uWjPc80CEASC4xOLhRpXu1iFCcDqvX6nOCEb1f8Z4nSkzmlHYMnTGMaJVIwjwLJVgqjjncoaAWso4FMTA70AQHfwOo6wqHFPSBQEDsg0hh+ZMRPTLtciZljftZUa0cBBktgSirCqMzDbAUekeBHg7CiFt2oyIxM6OlPzpBk+fXoqYAX0SCT36O1IGTfHWGb1mHjM6Q8gi4gkcBUMMMtgonSwjQAULWWgih0WnKVgE6hLEWNOTubmUQGexFfRiph0GHE0YaKCdRKW0i9azlU7VF/4XUiAKz4V0nL6Dzv2b+unkcNYpC5ZANmTxIFbBDHrepxYuQFEhQiddjEGqZICpLC6RxG5ipauFpaKE7EF9EgqujwwwaGaqYy1wioMLMJU083uF7m0+risVPtlHOJcRccb9/Vg47/rNxn4FGw1Im6f6PCJGJCLN74ze8sErD17JyEFmhHsvV96hXs8G4T3BPSUOa3Q9kUt1g1SiKZ2CzbMLwW0JpeBj2QJDHvk0l3kYZuzDfEzzV0/v//zp/tGlYgSu6he3AQA=) format('woff2');font-weight:100 900;font-display:swap;}
@@ -60,10 +60,10 @@ const bootLongTimer = setTimeout(() => {
 document.getElementById('boot-retry').addEventListener('click', () => location.reload());
 </script>
 <script>
-// Legacy update handshake: BETA_VERSION = '0.9.46.32'
+// Legacy update handshake: BETA_VERSION = '0.9.46.33'
 (() => {
   'use strict';
-  const BUILTIN = {"schema":1,"vendor":{"key":"be9633c4d870e26f","integrity":"sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj"},"version":"0.9.46.32","key":"2c6db85609871903","integrity":"sha384-VAq6eld536Hio2NIutlZJzz1ZqfwxJQcW8O8Gya8QqJ9oORuV9CmZfvBWzKIVC7H"};
+  const BUILTIN = {"schema":1,"vendor":{"key":"be9633c4d870e26f","integrity":"sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj"},"version":"0.9.46.33","key":"fc009332166d9799","integrity":"sha384-SWBx6VZfksWyFFMlSR913jIp7H3KNJDPySKHIIWHwF419ZYGYoJWKJULcKpGWpbW"};
   const ROOT = new URL('./', location.href);
   const LAST = 'cruise-launch-last-v1';
   const TRY = 'cruise-launch-update-v1';
